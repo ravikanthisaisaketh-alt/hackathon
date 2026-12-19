@@ -1,0 +1,82 @@
+{
+  "note": "Ground truth for SIMULATED data. Do not feed to the detection agents; use only to evaluate them.",
+  "generated_through_week": "2026-12-07",
+  "events": [
+    {
+      "type": "real_surge",
+      "district": "Markapuram",
+      "disease": "diarrheal",
+      "week_start": "2026-06-29",
+      "weeks": 4,
+      "peak_multiplier": 2.6
+    },
+    {
+      "type": "real_surge",
+      "district": "Kurnool",
+      "disease": "dengue",
+      "week_start": "2026-06-29",
+      "weeks": 5,
+      "peak_multiplier": 3.0
+    },
+    {
+      "type": "reporting_outage",
+      "district": "Krishna",
+      "disease": "all",
+      "week_start": "2026-10-05",
+      "weeks": 1
+    },
+    {
+      "type": "reporting_outage",
+      "district": "Kakinada",
+      "disease": "all",
+      "week_start": "2026-09-21",
+      "weeks": 1
+    },
+    {
+      "type": "reporting_outage",
+      "district": "Annamayya",
+      "disease": "all",
+      "week_start": "2026-06-15",
+      "weeks": 2
+    },
+    {
+      "type": "backlog_dump",
+      "district": "East Godavari",
+      "disease": "diarrheal",
+      "week_start": "2026-08-31",
+      "weeks": 2
+    },
+    {
+      "type": "backlog_dump",
+      "district": "Nandyal",
+      "disease": "diarrheal",
+      "week_start": "2026-08-10",
+      "weeks": 2
+    },
+    {
+      "type": "latest_week_missing",
+      "district": "Polavaram",
+      "disease": "all",
+      "week_start": "2026-12-07",
+      "weeks": 1
+    },
+    {
+      "type": "latest_week_missing",
+      "district": "Prakasam",
+      "disease": "all",
+      "week_start": "2026-12-07",
+      "weeks": 1
+    },
+    {
+      "type": "latest_week_missing",
+      "district": "Eluru",
+      "disease": "all",
+      "week_start": "2026-12-07",
+      "weeks": 1
+    },
+    {
+      "type": "random_gaps",
+      "count": 152
+    }
+  ]
+}

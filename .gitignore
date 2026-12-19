@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+backend/data/ews.db*
+backend/data/demo.db*
+backend/data/test_full.log
+backend/data/*.log
+backend/.env
+.env

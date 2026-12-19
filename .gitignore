@@ -11,3 +11,5 @@ backend/data/*.log
 backend/.env
 .env
 backend/data/uploads/
+.neon
+.env.local

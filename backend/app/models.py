@@ -428,3 +428,15 @@ class FieldSurvey(Base):
     received_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
     __table_args__ = (Index("ix_field_survey_slot", "area_id", "kind", "visit_date"),)
+
+
+class ChatMessage(Base):
+    """Ask-AI conversation memory, one thread per signed-in user. Holds only the question/answer text and the answer's display data
+    (district-level aggregates) — never patient data."""
+    __tablename__ = "chat_messages"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    role: Mapped[str] = mapped_column(String(10))                     # user | assistant
+    content: Mapped[str] = mapped_column(Text)
+    meta: Mapped[dict | None] = mapped_column(JSON)                   # evidence, confidence, data-as-of ... (assistant messages)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)

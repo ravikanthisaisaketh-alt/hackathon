@@ -1,0 +1,787 @@
+{
+  "ok": false,
+  "strict": false,
+  "browserSkipped": false,
+  "lint": {
+    "ok": false,
+    "errorCount": 1,
+    "warningCount": 9,
+    "infoCount": 0,
+    "findings": [
+      {
+        "code": "gsap_tween_exceeds_duration",
+        "severity": "warning",
+        "message": "GSAP fromTo on \"#early\" runs from 32.6s to 37.4s, past its enclosing clip's window (27.9s to 36.6s), so it is still animating when the beat ends.",
+        "selector": "#early",
+        "dataAttributes": {},
+        "sourceFile": "/home/saisaketh/hackathon/video/explainer/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Finish the tween at or before 36.6s, or extend the enclosing clip's data-duration to cover 37.4s."
+      },
+      {
+        "code": "composition_file_too_large",
+        "severity": "warning",
+        "message": "This HTML composition file has 329 lines. Smaller sub-compositions are easier to read, iterate on, and diff.",
+        "selector": "[data-composition-id]",
+        "dataAttributes": {},
+        "sourceFile": "/home/saisaketh/hackathon/video/explainer/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Split coherent scenes or layers into separate .html files under compositions/, then mount them from the parent with data-composition-src so each file stays small enough to inspect, revise, and validate independently."
+      },
+      {
+        "code": "timeline_track_too_dense",
+        "severity": "warning",
+        "message": "This HTML file has 6 timed elements. Smaller sub-compositions keep timelines easier to read, iterate on, and diff.",
+        "selector": "[data-composition-id]",
+        "dataAttributes": {},
+        "sourceFile": "/home/saisaketh/hackathon/video/explainer/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Move coherent scene groups into separate .html files under compositions/ and mount them from the parent with data-composition-src so the timeline stays easier to inspect, revise, and validate."
+      },
+      {
+        "code": "nested_structure_needs_subcomposition",
+        "severity": "warning",
+        "message": "<section id=\"s1\"> is a timeline element that contains nested <div id=\"s1w\">. The timeline shows one row per top-level element, and the root composition is built only from sub-compositions.",
+        "selector": "#s1",
+        "dataAttributes": {},
+        "sourceFile": "/home/saisaketh/hackathon/video/explainer/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Move <section id=\"s1\"> and its contents into a sub-composition file and mount it with data-composition-src."
+      },
+      {
+        "code": "nested_structure_needs_subcomposition",
+        "severity": "warning",
+        "message": "<section id=\"s2\"> is a timeline element that contains nested <div id=\"s2w\">. The timeline shows one row per top-level element, and the root composition is built only from sub-compositions.",
+        "selector": "#s2",
+        "dataAttributes": {},
+        "sourceFile": "/home/saisaketh/hackathon/video/explainer/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Move <section id=\"s2\"> and its contents into a sub-composition file and mount it with data-composition-src."
+      },
+      {
+        "code": "nested_structure_needs_subcomposition",
+        "severity": "warning",
+        "message": "<section id=\"s3\"> is a timeline element that contains nested <div id=\"s3w\">. The timeline shows one row per top-level element, and the root composition is built only from sub-compositions.",
+        "selector": "#s3",
+        "dataAttributes": {},
+        "sourceFile": "/home/saisaketh/hackathon/video/explainer/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Move <section id=\"s3\"> and its contents into a sub-composition file and mount it with data-composition-src."
+      },
+      {
+        "code": "nested_structure_needs_subcomposition",
+        "severity": "warning",
+        "message": "<section id=\"s4\"> is a timeline element that contains nested <div id=\"s4w\">. The timeline shows one row per top-level element, and the root composition is built only from sub-compositions.",
+        "selector": "#s4",
+        "dataAttributes": {},
+        "sourceFile": "/home/saisaketh/hackathon/video/explainer/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Move <section id=\"s4\"> and its contents into a sub-composition file and mount it with data-composition-src."
+      },
+      {
+        "code": "nested_structure_needs_subcomposition",
+        "severity": "warning",
+        "message": "<section id=\"s5\"> is a timeline element that contains nested <div id=\"s5w\">. The timeline shows one row per top-level element, and the root composition is built only from sub-compositions.",
+        "selector": "#s5",
+        "dataAttributes": {},
+        "sourceFile": "/home/saisaketh/hackathon/video/explainer/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Move <section id=\"s5\"> and its contents into a sub-composition file and mount it with data-composition-src."
+      },
+      {
+        "code": "nested_structure_needs_subcomposition",
+        "severity": "warning",
+        "message": "<section id=\"s6\"> is a timeline element that contains nested <div id=\"s6w\">. The timeline shows one row per top-level element, and the root composition is built only from sub-compositions.",
+        "selector": "#s6",
+        "dataAttributes": {},
+        "sourceFile": "/home/saisaketh/hackathon/video/explainer/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Move <section id=\"s6\"> and its contents into a sub-composition file and mount it with data-composition-src."
+      },
+      {
+        "code": "multiple_root_compositions",
+        "severity": "error",
+        "message": "Multiple root-level HTML files with data-composition-id: index.html, template.html. The runtime may discover both as entry points, causing duplicate audio playback.",
+        "selector": "[data-composition-id]",
+        "dataAttributes": {},
+        "sourceFile": "index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "A project should have exactly one root index.html with data-composition-id. Remove or rename extra files."
+      }
+    ],
+    "filesScanned": 1
+  },
+  "runtime": {
+    "ok": true,
+    "errorCount": 0,
+    "warningCount": 0,
+    "infoCount": 0,
+    "findings": []
+  },
+  "layout": {
+    "ok": false,
+    "errorCount": 3,
+    "warningCount": 1,
+    "infoCount": 6,
+    "findings": [
+      {
+        "code": "content_overlap",
+        "severity": "error",
+        "time": 15.556,
+        "selector": "#leaf0",
+        "message": "Two text blocks overlap and may render unreadable.",
+        "rect": {
+          "left": 286.74,
+          "top": 445.5,
+          "right": 574.72,
+          "bottom": 539.5,
+          "width": 287.98,
+          "height": 94
+        },
+        "containerSelector": "#leaf1",
+        "text": "Week 1",
+        "fixHint": "Give each block its own zone, or put data-layout-allow-overlap on the text or on a container inside the scene. A marker on the scene root does not apply. Decoration nobody needs to read can take data-layout-ignore.",
+        "dataAttributes": {},
+        "sourceFile": "index.html",
+        "bbox": {
+          "x": 286.74,
+          "y": 445.5,
+          "width": 287.98,
+          "height": 94
+        },
+        "firstSeen": 15.419,
+        "lastSeen": 16.76,
+        "occurrences": 8,
+        "heldMs": 1341.0000000000011,
+        "times": [
+          15.419,
+          15.556,
+          15.642,
+          15.866,
+          16.089,
+          16.313,
+          16.536,
+          16.76
+        ]
+      },
+      {
+        "code": "content_overlap",
+        "severity": "error",
+        "time": 15.556,
+        "selector": "#leaf1",
+        "message": "Two text blocks overlap and may render unreadable.",
+        "rect": {
+          "left": 286.74,
+          "top": 445.5,
+          "right": 574.72,
+          "bottom": 539.5,
+          "width": 287.98,
+          "height": 94
+        },
+        "containerSelector": "#leaf2",
+        "text": "Week 2",
+        "fixHint": "Give each block its own zone, or put data-layout-allow-overlap on the text or on a container inside the scene. A marker on the scene root does not apply. Decoration nobody needs to read can take data-layout-ignore.",
+        "dataAttributes": {},
+        "sourceFile": "index.html",
+        "bbox": {
+          "x": 286.74,
+          "y": 445.5,
+          "width": 287.98,
+          "height": 94
+        },
+        "firstSeen": 15.419,
+        "lastSeen": 17.877,
+        "occurrences": 13,
+        "heldMs": 2457.999999999998,
+        "times": [
+          15.419,
+          15.556,
+          15.642,
+          15.866,
+          16.089,
+          16.313,
+          16.536,
+          16.76,
+          16.983,
+          17.207,
+          17.43,
+          17.654,
+          17.877
+        ]
+      },
+      {
+        "code": "content_overlap",
+        "severity": "error",
+        "time": 15.556,
+        "selector": "#leaf2",
+        "message": "Two text blocks overlap and may render unreadable.",
+        "rect": {
+          "left": 286.74,
+          "top": 445.5,
+          "right": 574.72,
+          "bottom": 539.5,
+          "width": 287.98,
+          "height": 94
+        },
+        "containerSelector": "#leaf3",
+        "text": "Week 3",
+        "fixHint": "Give each block its own zone, or put data-layout-allow-overlap on the text or on a container inside the scene. A marker on the scene root does not apply. Decoration nobody needs to read can take data-layout-ignore.",
+        "dataAttributes": {},
+        "sourceFile": "index.html",
+        "bbox": {
+          "x": 286.74,
+          "y": 445.5,
+          "width": 287.98,
+          "height": 94
+        },
+        "firstSeen": 15.419,
+        "lastSeen": 19.218,
+        "occurrences": 19,
+        "heldMs": 3798.9999999999995,
+        "times": [
+          15.419,
+          15.556,
+          15.642,
+          15.866,
+          16.089,
+          16.313,
+          16.536,
+          16.76,
+          16.983,
+          17.207,
+          17.43,
+          17.654,
+          17.877,
+          18.101,
+          18.324,
+          18.547,
+          18.771,
+          18.994,
+          19.218
+        ]
+      },
+      {
+        "code": "container_overflow",
+        "severity": "warning",
+        "time": 28.889,
+        "selector": "#s5R > div:nth-of-type(1)",
+        "message": "Element extends outside a clipping layout container.",
+        "rect": {
+          "left": 840,
+          "top": 120,
+          "right": 1940,
+          "bottom": 1020,
+          "width": 1100,
+          "height": 900
+        },
+        "containerSelector": "#s5R",
+        "fixHint": "Resize/reposition the child or container, or mark intentional overflow with data-layout-allow-overflow.",
+        "containerRect": {
+          "left": 960,
+          "top": 0,
+          "right": 1920,
+          "bottom": 1080,
+          "width": 960,
+          "height": 1080
+        },
+        "overflow": {
+          "left": 120,
+          "right": 20
+        },
+        "dataAttributes": {},
+        "sourceFile": "index.html",
+        "bbox": {
+          "x": 840,
+          "y": 120,
+          "width": 1100,
+          "height": 900
+        },
+        "firstSeen": 28.889,
+        "lastSeen": 33.333,
+        "occurrences": 2,
+        "heldMs": 0,
+        "times": [
+          28.889,
+          33.333
+        ]
+      },
+      {
+        "code": "panel_out_of_canvas",
+        "severity": "info",
+        "time": 2.222,
+        "selector": "#s1clouds",
+        "message": "SVG graphic extends outside the composition canvas.",
+        "rect": {
+          "left": -369.82,
+          "top": 231.1,
+          "right": 63.29,
+          "bottom": 852,
+          "width": 433.11,
+          "height": 620.9
+        },
+        "containerSelector": "#root",
+        "text": "",
+        "fixHint": "Move or resize the SVG inward, or mark intentional off-canvas art with data-layout-allow-overflow.",
+        "containerRect": {
+          "left": 0,
+          "top": 0,
+          "right": 1920,
+          "bottom": 1080,
+          "width": 1920,
+          "height": 1080
+        },
+        "overflow": {
+          "left": 369.82
+        },
+        "dataAttributes": {},
+        "sourceFile": "index.html",
+        "bbox": {
+          "x": -369.82,
+          "y": 231.1,
+          "width": 433.11,
+          "height": 620.9
+        },
+        "firstSeen": 2.222,
+        "lastSeen": 6.667,
+        "occurrences": 2,
+        "heldMs": 0,
+        "times": [
+          2.222,
+          6.667
+        ]
+      },
+      {
+        "code": "text_over_line",
+        "severity": "info",
+        "time": 6.667,
+        "selector": "#s1cap",
+        "message": "Visible SVG stroke crosses through readable text.",
+        "rect": {
+          "left": 426.98,
+          "top": 945,
+          "right": 1493.02,
+          "bottom": 998,
+          "width": 1066.04,
+          "height": 53
+        },
+        "containerSelector": "#s1clouds > g:nth-of-type(6) > line:nth-of-type(3)",
+        "text": "Monsoon rains hit Andhra Pradesh every year.",
+        "fixHint": "Offset the label clear of the stroke, place the label on an opaque pill above the SVG, or mark intentional overlays with data-layout-allow-occlusion.",
+        "containerRect": {
+          "left": 1096.71,
+          "top": 931.51,
+          "right": 1102.71,
+          "bottom": 953.58,
+          "width": 6,
+          "height": 22.06
+        },
+        "lifetime": {
+          "start": 0,
+          "end": 8.6
+        },
+        "dataAttributes": {},
+        "sourceFile": "index.html",
+        "bbox": {
+          "x": 426.98,
+          "y": 945,
+          "width": 1066.04,
+          "height": 53
+        },
+        "firstSeen": 6.667,
+        "lastSeen": 6.667,
+        "occurrences": 1,
+        "heldMs": 0,
+        "times": [
+          6.667
+        ]
+      },
+      {
+        "code": "text_occluded",
+        "severity": "info",
+        "time": 15.556,
+        "selector": "#leaf1",
+        "message": "Text is hidden beneath an opaque element.",
+        "rect": {
+          "left": 286.74,
+          "top": 445.5,
+          "right": 574.72,
+          "bottom": 539.5,
+          "width": 287.98,
+          "height": 94
+        },
+        "containerSelector": "#leaf0",
+        "text": "Week 2",
+        "fixHint": "Give the text its own zone, raise its stacking order above the covering element, or mark intentional layering with data-layout-allow-occlusion.",
+        "coveredFraction": 1,
+        "lifetime": {
+          "start": 14.9,
+          "end": 22.6
+        },
+        "dataAttributes": {},
+        "sourceFile": "index.html",
+        "bbox": {
+          "x": 286.74,
+          "y": 445.5,
+          "width": 287.98,
+          "height": 94
+        },
+        "firstSeen": 15.556,
+        "lastSeen": 15.556,
+        "occurrences": 1,
+        "heldMs": 0,
+        "times": [
+          15.556
+        ]
+      },
+      {
+        "code": "text_occluded",
+        "severity": "info",
+        "time": 15.556,
+        "selector": "#leaf2",
+        "message": "Text is hidden beneath an opaque element.",
+        "rect": {
+          "left": 286.74,
+          "top": 445.5,
+          "right": 574.72,
+          "bottom": 539.5,
+          "width": 287.98,
+          "height": 94
+        },
+        "containerSelector": "#leaf0",
+        "text": "Week 3",
+        "fixHint": "Give the text its own zone, raise its stacking order above the covering element, or mark intentional layering with data-layout-allow-occlusion.",
+        "coveredFraction": 1,
+        "lifetime": {
+          "start": 14.9,
+          "end": 22.6
+        },
+        "dataAttributes": {},
+        "sourceFile": "index.html",
+        "bbox": {
+          "x": 286.74,
+          "y": 445.5,
+          "width": 287.98,
+          "height": 94
+        },
+        "firstSeen": 15.556,
+        "lastSeen": 15.556,
+        "occurrences": 1,
+        "heldMs": 0,
+        "times": [
+          15.556
+        ]
+      },
+      {
+        "code": "text_occluded",
+        "severity": "info",
+        "time": 15.556,
+        "selector": "#leaf3",
+        "message": "Text is hidden beneath an opaque element.",
+        "rect": {
+          "left": 286.74,
+          "top": 445.5,
+          "right": 574.72,
+          "bottom": 539.5,
+          "width": 287.98,
+          "height": 94
+        },
+        "containerSelector": "#leaf0",
+        "text": "Week 4",
+        "fixHint": "Give the text its own zone, raise its stacking order above the covering element, or mark intentional layering with data-layout-allow-occlusion.",
+        "coveredFraction": 1,
+        "lifetime": {
+          "start": 14.9,
+          "end": 22.6
+        },
+        "dataAttributes": {},
+        "sourceFile": "index.html",
+        "bbox": {
+          "x": 286.74,
+          "y": 445.5,
+          "width": 287.98,
+          "height": 94
+        },
+        "firstSeen": 15.556,
+        "lastSeen": 15.556,
+        "occurrences": 1,
+        "heldMs": 0,
+        "times": [
+          15.556
+        ]
+      },
+      {
+        "code": "text_over_line",
+        "severity": "info",
+        "time": 33.333,
+        "selector": "#s5cap",
+        "message": "Visible SVG stroke crosses through readable text.",
+        "rect": {
+          "left": 292.63,
+          "top": 945,
+          "right": 1627.36,
+          "bottom": 998,
+          "width": 1334.73,
+          "height": 53
+        },
+        "containerSelector": "#dmap > path:nth-of-type(6)",
+        "text": "What if officials could see this coming, a full week ahead?",
+        "fixHint": "Offset the label clear of the stroke, place the label on an opaque pill above the SVG, or mark intentional overlays with data-layout-allow-occlusion.",
+        "containerRect": {
+          "left": 1206.83,
+          "top": 838.27,
+          "right": 1365.22,
+          "bottom": 960.57,
+          "width": 158.39,
+          "height": 122.3
+        },
+        "lifetime": {
+          "start": 27.9,
+          "end": 36.599999999999994
+        },
+        "dataAttributes": {},
+        "sourceFile": "index.html",
+        "bbox": {
+          "x": 292.63,
+          "y": 945,
+          "width": 1334.73,
+          "height": 53
+        },
+        "firstSeen": 33.333,
+        "lastSeen": 33.333,
+        "occurrences": 1,
+        "heldMs": 0,
+        "times": [
+          33.333
+        ]
+      }
+    ],
+    "duration": 40,
+    "samples": [
+      2.222,
+      6.667,
+      11.111,
+      15.556,
+      20,
+      24.444,
+      28.889,
+      33.333,
+      37.778,
+      39.967
+    ],
+    "transitionSamples": [],
+    "transitionSamplesDropped": 0,
+    "tolerance": 2,
+    "totalIssueCount": 10,
+    "truncated": false,
+    "faceCheck": {
+      "ran": true,
+      "candidates": 0,
+      "faces": 0
+    }
+  },
+  "motion": {
+    "ok": true,
+    "errorCount": 0,
+    "warningCount": 0,
+    "infoCount": 0,
+    "findings": [],
+    "enabled": false,
+    "samples": 0
+  },
+  "contrast": {
+    "ok": true,
+    "errorCount": 0,
+    "warningCount": 0,
+    "infoCount": 0,
+    "findings": [],
+    "enabled": true,
+    "samples": [
+      2.222,
+      11.111,
+      20,
+      28.889,
+      37.778
+    ],
+    "checked": 11,
+    "passed": 11
+  },
+  "craft": {
+    "ok": true,
+    "errorCount": 0,
+    "warningCount": 2,
+    "infoCount": 0,
+    "findings": [
+      {
+        "code": "first_frame_empty",
+        "severity": "warning",
+        "message": "Frame 0 shows only the background, and the first frame is the thumbnail on social players: have the title or key image already on screen at 0 s instead of entering from nothing; see references/review.md.",
+        "selector": "[data-composition-id]",
+        "dataAttributes": {},
+        "sourceFile": "index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0
+      },
+      {
+        "code": "line_unread",
+        "severity": "warning",
+        "message": "The film's last line \"Built to save response time when it matters most.\" (9 words) is on screen 2.33 s (±0.01 s), under the 2.40 s a closing line needs: hold it about 0.5 s + 0.3 s a word and at least 2 s before the film ends; see references/motion.md.",
+        "text": "Built to save response time when it matters most.",
+        "selector": "#t2",
+        "dataAttributes": {},
+        "sourceFile": "index.html",
+        "bbox": {
+          "x": 524.27,
+          "y": 707.23,
+          "width": 871.46,
+          "height": 44
+        },
+        "time": 37.672,
+        "words": 9,
+        "seconds": 2.332,
+        "floorSeconds": 2.4,
+        "measured": [
+          {
+            "time": 37.375,
+            "opacity": null,
+            "heightPx": null
+          },
+          {
+            "time": 37.5,
+            "opacity": null,
+            "heightPx": null
+          },
+          {
+            "time": 37.625,
+            "opacity": 0.38,
+            "heightPx": 44
+          },
+          {
+            "time": 37.75,
+            "opacity": 0.7,
+            "heightPx": 44
+          },
+          {
+            "time": 37.875,
+            "opacity": 0.88,
+            "heightPx": 44
+          },
+          {
+            "time": 38,
+            "opacity": 0.96,
+            "heightPx": 44
+          },
+          {
+            "time": 38.125,
+            "opacity": 0.99,
+            "heightPx": 44
+          },
+          {
+            "time": 39.5,
+            "opacity": 1,
+            "heightPx": 44
+          },
+          {
+            "time": 39.625,
+            "opacity": 1,
+            "heightPx": 44
+          },
+          {
+            "time": 39.75,
+            "opacity": 1,
+            "heightPx": 44
+          },
+          {
+            "time": 39.875,
+            "opacity": 1,
+            "heightPx": 44
+          }
+        ]
+      }
+    ],
+    "enabled": true,
+    "step": 0.125,
+    "samples": 320
+  },
+  "audio": {
+    "ok": true,
+    "errorCount": 0,
+    "warningCount": 0,
+    "infoCount": 0,
+    "findings": []
+  },
+  "hdr": {
+    "autoPromotion": null,
+    "inspection": "available"
+  },
+  "snapshots": {
+    "enabled": false,
+    "files": [],
+    "times": [],
+    "findingFiles": []
+  }
+}

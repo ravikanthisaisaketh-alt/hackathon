@@ -1,0 +1,18 @@
+# Local production-like run:  docker compose up --build   -> http://localhost:8000
+# Uses your Neon database when EWS_DATABASE_URL is set in backend/.env, otherwise a local PostgreSQL container.
+services:
+  db:
+    image: postgres:16
+    environment: { POSTGRES_USER: ews, POSTGRES_PASSWORD: ews, POSTGRES_DB: ews }
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U ews"], interval: 5s, retries: 10 }
+  api:
+    build: .
+    env_file: [{ path: backend/.env, required: false }]
+    environment:
+      EWS_DATABASE_URL: ${EWS_DATABASE_URL:-postgresql://ews:ews@db:5432/ews}
+      EWS_JWT_SECRET: ${EWS_JWT_SECRET:?set EWS_JWT_SECRET to a random 32+ character string}
+    ports: ["8000:8000"]
+    depends_on: { db: { condition: service_healthy } }
+    volumes: [uploads:/app/data/uploads]
+volumes: { pgdata: {}, uploads: {} }

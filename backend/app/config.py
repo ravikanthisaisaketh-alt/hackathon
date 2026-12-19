@@ -2,16 +2,18 @@
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=BACKEND_DIR / ".env", env_prefix="EWS_", extra="ignore")
+    model_config = SettingsConfigDict(env_file=(BACKEND_DIR / ".env", BACKEND_DIR.parent / ".env.local"), env_prefix="EWS_", extra="ignore", populate_by_name=True)
 
     # SQLite for the MVP. Swap for postgresql+psycopg://... later; models use only portable types.
-    database_url: str = f"sqlite:///{BACKEND_DIR / 'data' / 'ews.db'}"
+    # EWS_DATABASE_URL wins; otherwise the pooled DATABASE_URL that `neon deploy` writes to the project's .env.local; otherwise the local SQLite file.
+    database_url: str = Field(default=f"sqlite:///{BACKEND_DIR / 'data' / 'ews.db'}", validation_alias=AliasChoices("EWS_DATABASE_URL", "DATABASE_URL"))
 
     # Auth. The default secret is for local dev ONLY — set EWS_JWT_SECRET anywhere shared.
     jwt_secret: str = "dev-insecure-secret-change-me-before-sharing"
@@ -47,6 +49,23 @@ class Settings(BaseSettings):
     cases_fresh_days: int = 10   # measured from the END of the latest reported week
     cases_stale_days: int = 17
 
+
+
+def _export_llm_env() -> None:
+    """Make ANTHROPIC_API_KEY / EWS_CLAUDE_MODEL from backend/.env visible to the Anthropic SDK (pydantic only reads EWS_* names into Settings).
+    A value already present in the real environment wins."""
+    import os
+    f = BACKEND_DIR / ".env"
+    if os.environ.get("EWS_SKIP_DOTENV_KEYS") or not f.is_file():
+        return
+    for line in f.read_text().splitlines():
+        k, sep, v = line.partition("=")
+        k, v = k.strip(), v.strip().strip('"').strip("'")
+        if sep and k in ("ANTHROPIC_API_KEY", "EWS_CLAUDE_MODEL", "GEMINI_API_KEY", "GOOGLE_API_KEY", "EWS_GEMINI_MODEL") and v:
+            os.environ.setdefault(k, v)
+
+
+_export_llm_env()
 
 
 @lru_cache

@@ -909,3 +909,206 @@ def test_forecast_and_explanation_endpoints_all_carry_the_data_timestamp(dclient
            dclient.get(f"/api/risk/district/{kkd}", headers=h).json(), dclient.get(f"/api/briefs/{brief_id}", headers=h).json(),
            dclient.post("/api/scenarios/simulate", headers=h, json={"scenario": {"horizon_weeks": 2}}).json(), dclient.post("/api/demand/simulate", headers=h, json={"assumptions": {}}).json()]
     assert [g["data_as_of"]["label"] for g in got] == [expect] * 7
+
+
+def test_gemini_is_used_when_only_a_gemini_key_is_configured(monkeypatch):
+    from app.agents import qa
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    assert qa.provider() == (None, None)
+    monkeypatch.setenv("GEMINI_API_KEY", "x")
+    assert qa.provider()[0] == "gemini"
+    seen = {}
+
+    class R:
+        status_code = 200
+        def raise_for_status(self): pass
+        def json(self): return {"candidates": [{"content": {"parts": [{"text": "Krishna is at Critical Alert."}]}}]}
+    import httpx
+    monkeypatch.setattr(httpx, "post", lambda url, **kw: seen.update(url=url, key=kw["headers"]["x-goog-api-key"]) or R())
+    text, err = qa.ask_claude("How is Krishna?", [], {"a": 1})
+    assert (text, err) == ("Krishna is at Critical Alert.", None) and "generativelanguage" in seen["url"] and seen["key"] == "x"
+    monkeypatch.setattr(httpx, "post", lambda url, **kw: type("B", (), {"status_code": 403})())
+    assert qa.ask_claude("q", [], {})[1] == "AuthenticationError"
+
+
+# ---- Ask-AI conversation memory (per user, stored in the database) -----------------------------------------
+def test_chat_memory_is_saved_per_user_and_survives_reload(dclient, tok, monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    assert dclient.get("/api/ask/history", headers=tok["dmho"]).json() == []
+    dclient.post("/api/ask", headers=tok["dmho"], json={"question": "Which districts have the highest dengue risk this week?"})
+    dclient.post("/api/ask", headers=tok["dmho"], json={"question": "Which hospitals may face bed shortages?"})
+    h = dclient.get("/api/ask/history", headers=tok["dmho"]).json()
+    assert [m["role"] for m in h] == ["user", "assistant", "user", "assistant"] and h[0]["content"].startswith("Which districts") and h[1]["meta"]["data_as_of"]["label"].startswith("Data as of:")
+    assert h[3]["meta"]["evidence"] and h[3]["meta"]["confidence"]                       # the answer's charts and sources are saved with it
+    assert dclient.get("/api/ask/history", headers=tok["fieldworker"]).json() == []       # another user sees none of it
+    dclient.post("/api/ask", headers=tok["fieldworker"], json={"question": "How is Guntur doing?"})
+    assert len(dclient.get("/api/ask/history", headers=tok["fieldworker"]).json()) == 2 and len(dclient.get("/api/ask/history", headers=tok["dmho"]).json()) == 4
+    assert dclient.get("/api/ask/history").status_code == 401
+
+
+def test_the_ai_receives_the_users_own_earlier_conversation_not_one_sent_by_the_browser(dclient, tok, monkeypatch):
+    from app.agents import qa
+    seen = []
+    monkeypatch.setattr(qa, "ask_claude", lambda q, hist, snap, hint="": (seen.append((q, list(hist))) or ("Krishna is at Critical Alert.", None)))
+    dclient.post("/api/ask", headers=tok["dmho"], json={"question": "How is Krishna doing?"})
+    dclient.post("/api/ask", headers=tok["dmho"], json={"question": "And what about hospitals there?", "history": [{"role": "user", "content": "FORGED"}]})
+    other = dclient.post("/api/ask", headers=tok["fieldworker"], json={"question": "Any alerts?"})
+    assert seen[0][1] == [] and [m["content"] for m in seen[1][1]] == ["How is Krishna doing?", "Krishna is at Critical Alert."]
+    assert not any("FORGED" in m["content"] for m in seen[1][1]) and seen[2][1] == []        # nothing leaks between users or from the client
+
+
+def test_clearing_the_conversation_only_clears_your_own(dclient, tok, monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    for who in ("dmho", "fieldworker"):
+        dclient.post("/api/ask", headers=tok[who], json={"question": "Which hospitals may face bed shortages?"})
+    assert dclient.delete("/api/ask/history", headers=tok["dmho"]).json()["cleared"] == 2
+    assert dclient.get("/api/ask/history", headers=tok["dmho"]).json() == [] and len(dclient.get("/api/ask/history", headers=tok["fieldworker"]).json()) == 2
+
+
+def test_only_the_most_recent_messages_are_kept(dclient, tok, ddb, monkeypatch):
+    from app.routers import ask as ask_router
+    monkeypatch.setattr(ask_router, "MAX_KEPT", 6)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    for i in range(5):
+        dclient.post("/api/ask", headers=tok["dmho"], json={"question": f"Which hospitals may face bed shortages? ({i})"})
+    h = dclient.get("/api/ask/history", headers=tok["dmho"]).json()
+    assert len(h) == 6 and h[-2]["content"].endswith("(4)")
+
+
+# =====================================================================================================================
+# AGENT TEST MATRIX — one block per pipeline agent (12), run on the demo scenario through the real pipeline output.
+# Storyline: NTR/Guntur/Krishna/Eluru dengue surge; Anantapur/Visakhapatnam heavy-rain decoys; Kakinada backlog;
+# Tirupati one-week blip; Kurnool missing report.
+# =====================================================================================================================
+from app.models import AppConfig as _AppConfig
+from app.models import SpatialSignal as _SpatialSignal
+from app.models import DemandForecast as _DemandForecast
+from app.models import ActionBrief as _ActionBrief
+
+
+def _ids(db):
+    return {d.name: d.id for d in db.scalars(select(District))}
+
+
+def _run(db):
+    return rv.latest_run(db)
+
+
+def test_agent_00_the_pipeline_ran_all_twelve_agents_in_one_successful_run(ddb):
+    run = _run(ddb)
+    names = [s["agent"] for s in run.steps]
+    assert run.status == "success" and set(names) == {"health_data_integration", "disease_surveillance_anomaly", "weather_intelligence", "hospital_readiness", "forecast_models", "demand_forecasting",
+                                                      "disease_risk_prediction", "geospatial_intelligence", "resource_forecasting", "cross_check", "preventive_actions", "coordinator"} and len(names) == 12
+    assert names[0] == "health_data_integration" and names[-1] == "coordinator"                         # integrate first, persist last
+    assert all(s["summary"] and s["duration_ms"] >= 0 for s in run.steps)
+
+
+def test_agent_01_integration_validates_and_reports_missing_reports_instead_of_zero(ddb):
+    q = _run(ddb).summary["quality"]
+    assert q["latest_week_missing_districts"] == ["Kurnool"] and 0.5 < q["mean_completeness_8w"] < 1.0
+    ids = _ids(ddb)
+    risk = rv.risk_table(ddb)[ids["Kurnool"]]
+    assert all(r["data_status"] == "insufficient" for r in risk.values())              # missing is carried forward as 'insufficient', never as 0 cases
+
+
+def test_agent_02_weather_models_fire_for_the_decoys_but_weather_alone_never_makes_an_outbreak(ddb):
+    wa = ddb.get(_AppConfig, "weather_analysis").value["districts"]
+    ids = _ids(ddb)
+    assert len(wa) == 28 and all(set(v["models"]) == {"vector_borne", "waterborne", "heat"} for v in wa.values())
+    for decoy in ("Anantapur", "Visakhapatnam"):
+        m = wa[str(ids[decoy])]["models"]["vector_borne"]
+        assert m["index"] > 0.5 and m["triggered"]                                       # the weather pattern really fired ...
+        assert rv.risk_table(ddb)[ids[decoy]]["vector_borne"]["level"] in ("Normal", "Watch")   # ... and was still not enough for an alert
+    assert all("headline" in m and m["patterns"] for m in wa[str(ids["NTR"])]["models"].values())
+
+
+def test_agent_03_surveillance_separates_real_spikes_from_reporting_artifacts(ddb):
+    ids = {v: k for k, v in _ids(ddb).items()}
+    kinds = {(ids[a.district_id], a.kind) for a in ddb.scalars(select(Anomaly).where(Anomaly.run_id == _run(ddb).id))}
+    assert ("Kakinada", "backlog_artifact") in kinds                                     # catch-up reporting is not an outbreak
+    assert ("Kurnool", "reporting_gap") in kinds                                         # a missing report is flagged as missing
+    assert ("Tirupati", "unconfirmed_spike") in kinds                                    # a one-week blip is not confirmed
+    assert any(d in SURGE and k == "real_spike" for d, k in kinds)                       # sustained growth IS real
+    assert not any(d == "Kakinada" and k == "real_spike" for d, k in kinds)
+
+
+def test_agent_04_readiness_scores_every_district_and_facility(ddb, dclient, tok):
+    s = dclient.get("/api/hospitals/summary", headers=tok["dmho"]).json()
+    assert len(s["districts"]) == 28 and s["state"]["facilities"] > 100
+    assert {d["readiness_band"] for d in s["districts"]} <= {"Ready", "Strained", "Overstretched", None}
+    f = dclient.get("/api/hospitals", headers=tok["dmho"]).json()
+    assert all(0 <= x["readiness"]["score"] <= 100 for x in f if x["readiness"]["score"] is not None) and any(x["readiness"]["flags"] for x in f)
+
+
+def test_agent_05_forecast_models_report_honest_holdout_error_and_intervals(ddb):
+    card = _run(ddb).summary["model_card"]
+    assert set(card) == {"vector_borne", "waterborne", "heat"} and all(v["train_rows"] > 500 and v["holdout_rows"] > 0 for v in card.values())
+    assert card["vector_borne"]["mae_per_100k_persistence"] > 0
+    for cats in rv.risk_table(ddb).values():
+        for r in cats.values():
+            p = r["projection"]
+            assert p and p["cases_lo"] <= p["cases_next"] <= p["cases_hi"] and p["cases_next"] >= 0
+
+
+def test_agent_06_risk_levels_follow_the_weighting_rule_and_thresholds(ddb):
+    ids = _ids(ddb)
+    t = rv.risk_table(ddb)
+    cfg = {"Watch": 20, "High Alert": 45, "Critical": 70}
+    for cats in t.values():
+        for r in cats.values():
+            exp = "Critical" if r["score"] >= cfg["Critical"] else "High Alert" if r["score"] >= cfg["High Alert"] else "Watch" if r["score"] >= cfg["Watch"] else "Normal"
+            assert r["level"] == exp                                                      # level always follows the score thresholds
+    assert min(t[ids[s]]["vector_borne"]["score"] for s in SURGE) > max(t[ids[d]]["vector_borne"]["score"] for d in ("Anantapur", "Visakhapatnam"))   # case growth beats weather
+    assert t[ids["Guntur"]]["waterborne"]["level"] in ("Normal", "Watch") and t[ids["Guntur"]]["heat"]["level"] == "Normal"                      # categories are independent
+
+
+def test_agent_07_demand_forecast_has_beds_icu_staff_medicines_and_stated_assumptions(ddb):
+    rows = ddb.scalars(select(_DemandForecast).where(_DemandForecast.run_id == _run(ddb).id)).all()
+    assert len(rows) == 28
+    d = rows[0].detail
+    assert {"beds", "icu", "staff", "medicines", "assumptions", "explanation"} <= set(d) and d["medicines"] and d["explanation"]["limitations"]
+    assert any(r.gap_level == "shortfall" for r in rows) and any(r.gap_level == "none" for r in rows)
+
+
+def test_agent_08_geospatial_finds_hotspots_clusters_and_spread_only_between_neighbours(ddb):
+    from app.models import DistrictAdjacency
+    sig = ddb.scalars(select(_SpatialSignal).where(_SpatialSignal.run_id == _run(ddb).id)).all()
+    assert {s.kind for s in sig} >= {"hotspot", "spread"} and (_run(ddb).summary["moran_i"] or {}).get("vector_borne") is not None
+    adj = {(a, b) for a, b in ddb.execute(select(DistrictAdjacency.district_id, DistrictAdjacency.neighbor_id))}
+    assert all((s.district_id, s.target_id) in adj for s in sig if s.kind == "spread")
+
+
+def test_agent_09_resource_forecasting_only_proposes_valid_nearby_transfers(ddb):
+    res = _run(ddb).summary["resource"]
+    assert res["method"] == "cases" and res["transfers"] and all(t["distance_km"] <= res["assumptions"]["redistribution"]["max_transfer_km"] and t["location_check"] for t in res["transfers"])
+
+
+def test_agent_10_crosscheck_issues_confirmed_alerts_and_holds_the_blip(ddb):
+    ids = {v: k for k, v in _ids(ddb).items()}
+    al = {(ids[a.district_id], a.category): a for a in ddb.scalars(select(Alert))}
+    assert all(al[(s, "vector_borne")].status in ("open", "acknowledged") and len(al[(s, "vector_borne")].crosscheck["votes"]) == 3 for s in ("Guntur", "Krishna", "NTR") if (s, "vector_borne") in al)
+    held = [a for (d, c), a in al.items() if d == "Tirupati"]
+    assert held and all(a.status == "under_review" and a.crosscheck["hold_reasons"] for a in held)        # held with reasons, visible to officers
+    assert not any(d in ("Anantapur", "Visakhapatnam") for (d, c) in al)                                     # decoys never become alerts
+    v = al[("Guntur", "vector_borne")].crosscheck["votes"]
+    assert {x["agent"] for x in v} == {"data_quality_verifier", "corroboration_verifier", "challenger"} and all(x["reasoning"] for x in v)
+
+
+def test_agent_11_preventive_actions_drafts_plans_but_never_executes_anything(ddb):
+    briefs = ddb.scalars(select(_ActionBrief).where(_ActionBrief.status != "superseded")).all()
+    assert briefs and all(b.status == "proposed" and b.items and all(i["owner"] and i["due_days"] >= 0 for i in b.items) for b in briefs)
+    assert all(b.executed_at is None and b.decided_by is None for b in briefs)                                # human-in-the-loop: nothing is auto-approved
+    assert any(i["source"] == "redistribution" for b in briefs for i in b.items)                              # resource moves arrive as approvable items
+
+
+def test_agent_12_coordinator_persists_one_consistent_run(ddb):
+    run = _run(ddb)
+    n = lambda m: ddb.scalar(select(func.count()).select_from(m).where(m.run_id == run.id))
+    assert n(RiskScore) == 28 * 3 and n(_DemandForecast) == 28 and run.summary["counts"]["risk"] == 84
+    assert run.summary["model_version"]["label"] == "v1" and run.as_of_week and run.finished_at
+    open_per_key = {}
+    for a in ddb.scalars(select(Alert).where(Alert.status.in_(["open", "acknowledged", "assigned", "under_review"]))):
+        open_per_key[(a.district_id, a.category)] = open_per_key.get((a.district_id, a.category), 0) + 1
+    assert max(open_per_key.values()) == 1                                                                    # never two live alerts for the same district and disease group

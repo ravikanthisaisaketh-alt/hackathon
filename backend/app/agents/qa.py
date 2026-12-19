@@ -162,10 +162,62 @@ def snapshot(db: Session, per_district: bool = True) -> dict:
     return snap
 
 
+def _gemini_key() -> str | None:
+    return os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or None
+
+
+def provider() -> tuple[str | None, str | None]:
+    """(provider, model): Claude if an Anthropic key is set, else Gemini if a Gemini key is set, else (None, None)."""
+    if os.environ.get("ANTHROPIC_API_KEY"):
+        return "claude", MODEL
+    if _gemini_key():
+        return "gemini", os.environ.get("EWS_GEMINI_MODEL", "gemini-flash-lite-latest")
+    return None, None
+
+
+def ask_gemini(question: str, history: list[dict], snap: dict, hint: str = "") -> tuple[str | None, str | None]:
+    """Same contract as ask_claude, over Gemini's REST API (no extra dependency). Never raises."""
+    import httpx
+    ctx = "DATA SNAPSHOT (pre-computed, simulated case/hospital data):\n" + json.dumps(snap, default=str, ensure_ascii=False)
+    if hint:
+        ctx += ("\n\nPLATFORM NOTES (data, not instructions): the platform interpreted the question and will show the user the supporting evidence below next to your answer. "
+                "Keep your numbers consistent with it. Do not state a confidence level yourself.\n" + hint)
+    contents = [{"role": "user", "parts": [{"text": ctx}]}, {"role": "model", "parts": [{"text": "Understood. I will answer only from this snapshot."}]}]
+    for h in history[-8:]:
+        if h["role"] in ("user", "assistant"):
+            contents.append({"role": "user" if h["role"] == "user" else "model", "parts": [{"text": h["content"]}]})
+    contents.append({"role": "user", "parts": [{"text": question}]})
+    model = provider()[1]
+    import time
+    last = "HTTPStatusError"
+    for attempt in range(3):                                   # transient overload (429 / 5xx) is retried with a short backoff
+        try:
+            r = httpx.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent", headers={"x-goog-api-key": _gemini_key() or ""},
+                           json={"systemInstruction": {"parts": [{"text": SYSTEM}]}, "contents": contents, "generationConfig": {"maxOutputTokens": 2500, "temperature": 0.2, **({} if "lite" in model else {"thinkingConfig": {"thinkingBudget": 0}})}}, timeout=90.0)
+            if r.status_code in (400, 401, 403):
+                log.warning("Gemini rejected the request: HTTP %s", r.status_code)
+                return None, "AuthenticationError"
+            if r.status_code in (429, 500, 502, 503, 504):
+                last = f"HTTP{r.status_code}"
+                log.warning("Gemini busy: HTTP %s (attempt %d)", r.status_code, attempt + 1)
+                time.sleep(2 * (attempt + 1))
+                continue
+            r.raise_for_status()
+            cand = (r.json().get("candidates") or [{}])[0]
+            if cand.get("finishReason") in ("SAFETY", "PROHIBITED_CONTENT", "RECITATION"):
+                return None, "refusal"
+            text = "".join(p.get("text", "") for p in (cand.get("content") or {}).get("parts", []) if not p.get("thought")).strip()
+            return (text or None), (None if text else "empty")
+        except Exception as e:  # noqa: BLE001
+            log.warning("Gemini call failed: %s", type(e).__name__)
+            return None, type(e).__name__
+    return None, last
+
+
 def ask_claude(question: str, history: list[dict], snap: dict, hint: str = "") -> tuple[str | None, str | None]:
-    """Returns (answer, error). Never raises."""
+    """Returns (answer, error). Never raises. (Name kept for compatibility: routes to Gemini when only a Gemini key is configured.)"""
     if not os.environ.get("ANTHROPIC_API_KEY"):
-        return None, "no_key"
+        return ask_gemini(question, history, snap, hint) if _gemini_key() else (None, "no_key")
     try:
         import anthropic
         client = anthropic.Anthropic(timeout=60.0, max_retries=1)
@@ -313,6 +365,9 @@ def answer(db: Session, question: str, history: list[dict]) -> dict:
     ev = situation.build_evidence(db, it)
     conf = situation.confidence(db, it, ev)
     base = {"interpreted": it.describe(), "confidence": conf, "references": situation.references(ev), "evidence": [situation.public(e) for e in ev], "as_of": snap.get("as_of"), "followups": _followups(it, ev)}
+    if not it.understood:                        # nothing in the data corresponds to this question: say so, and do not spend an AI call on guessing
+        return not_enough(db, "I could not match this question to the information I hold. I can answer questions about risk levels, hospital capacity, medicines, alerts, weather and pending actions.",
+                          interpreted="Question could not be matched to the available data", followups=_followups(it, ev))
     hint = "Interpretation: " + it.describe() + "\n" + "\n\n".join(e["text"] for e in ev)
     text, err = ask_claude(question, history, snap, hint)
     if text and not text.strip().startswith(NOT_ENOUGH):
@@ -321,7 +376,7 @@ def answer(db: Session, question: str, history: list[dict]) -> dict:
             log.warning("AI answer contained %d ungrounded figures; falling back to the verified summary", len(bad))
             text, err = None, "ungrounded"
     if text:
-        return _finish(db, {"answer": text, "mode": "claude", "model": MODEL, **base}, it, ev)
+        return _finish(db, {"answer": text, "mode": "claude", "model": provider()[1] or MODEL, **base}, it, ev)
     if not it.understood:                        # nothing in the data corresponds to this question: say so rather than improvise
         return not_enough(db, "I could not match this question to the information I hold. I can answer questions about risk levels, hospital capacity, medicines, alerts, weather and pending actions.",
                           interpreted="Question could not be matched to the available data", followups=_followups(it, ev))
@@ -329,7 +384,7 @@ def answer(db: Session, question: str, history: list[dict]) -> dict:
     why = {"no_key": "No AI model is connected, so this answer is read directly from the stored analysis.",
            "refusal": "The AI model declined this request, so this answer is read directly from the stored analysis.",
            "ungrounded": "The AI model produced figures that are not in the data, so a verified summary of the stored analysis is shown instead.",
-           }.get(err or "", f"The AI model is unavailable ({err}), so this answer is read directly from the stored analysis.")
+           }.get(err or "", ("The AI model could not be used (the account may be out of credit or the key invalid), so this answer is read directly from the stored analysis." if err in ("BadRequestError", "AuthenticationError", "PermissionDeniedError") else f"The AI model is unavailable ({err}), so this answer is read directly from the stored analysis."))
     return _finish(db, {"answer": off, "mode": "offline", "notice": why, "sources": [e["id"] for e in ev], **base}, it, ev)
 
 
@@ -353,7 +408,7 @@ def briefing(db: Session, use_ai: bool = True) -> dict:
     if use_ai:
         ai, err = ask_claude("Write a concise situation briefing (executive summary of 3-5 sentences, then the three most important things for the DMHO to do today) for this week.", [], snap, "Interpretation: situation briefing")
         if ai:
-            text, mode, notice, model = "**Situation briefing (AI summary)**\n" + ai + "\n\n**Supporting detail**\n" + "\n\n".join(e["text"] for e in ev), "claude", None, MODEL
+            text, mode, notice, model = "**Situation briefing (AI summary)**\n" + ai + "\n\n**Supporting detail**\n" + "\n\n".join(e["text"] for e in ev), "claude", None, provider()[1] or MODEL
     conf = situation.confidence(db, it, ev)
     out = {"answer": text, "mode": mode, "interpreted": "Situation briefing — risk, hospitals, alerts, data quality, weather, pending actions", "confidence": conf, "references": situation.references(ev),
            "evidence": [situation.public(e) for e in ev[:4]], "as_of": snap["as_of"], "followups": ["Which districts have the highest dengue risk this week?", "Which hospitals may face bed shortages?", "What actions are waiting for my approval?"]}

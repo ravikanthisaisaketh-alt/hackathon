@@ -117,7 +117,7 @@ def test_a_batch_reports_each_record_separately(client, db, tokens):
 
 
 @pytest.mark.parametrize("patch,msg", [
-    ({"visit_date": (ist_today() + timedelta(days=1)).isoformat()}, "future"), ({"days_ago": 61}, "more than 60 days"), ({"area_id": 999999}, "Unknown reporting area"), ({"kind": "plague"}, "Unknown inspection type"),
+    ({"visit_date": "2999-01-01"}, "future"), ({"days_ago": 61}, "more than 60 days"), ({"area_id": 999999}, "Unknown reporting area"), ({"kind": "plague"}, "Unknown inspection type"),
     ({"checked": -1}, "whole number"), ({"checked": 10001, "flagged": 0}, "whole number"), ({"checked": 2.5}, "whole number"), ({"checked": True}, "whole number"), ({"client_id": "x"}, "client_id"),
     ({"client_id": "bad id with spaces!"}, "client_id"), ({"notes": "call 98765 43210"}, "phone"), ({"notes": "mail a@b.co"}, "e-mail"), ({"revision": 0}, "revision"), ({"visit_date": "yesterday"}, "malformed")])
 def test_invalid_records_are_rejected_with_a_reason_and_not_stored(client, db, tokens, patch, msg):

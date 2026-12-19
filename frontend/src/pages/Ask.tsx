@@ -1,5 +1,5 @@
-import { useMutation, useQuery } from '@tanstack/react-query'
-import { Bot, ClipboardList, Info, Send, TriangleAlert, User as UserIcon } from 'lucide-react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Bot, ClipboardList, Info, Send, Trash2, TriangleAlert, User as UserIcon } from 'lucide-react'
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import { BasisChips, ConfidenceBadge, EvidenceView } from '@/components/AnswerExtras'
 import { DataAsOfNote } from '@/components/clarity'
@@ -29,11 +29,17 @@ function Md({ text }: { text: string }) {
 export default function AskPage() {
   const meta = useMeta()
   const sugg = useQuery({ queryKey: ['ask-sugg'], queryFn: () => api.get<string[]>('/ask/suggestions'), staleTime: Infinity })
+  const qc = useQueryClient()
   const [msgs, setMsgs] = useState<Msg[]>([])
+  // your conversation is saved on the server, so it is still here after a refresh or on another device
+  const hist = useQuery({ queryKey: ['ask-history'], queryFn: () => api.get<Array<{ role: 'user' | 'assistant'; content: string; meta: AskResult | null }>>('/ask/history'), staleTime: Infinity })
+  const loaded = useRef(false)
+  useEffect(() => { if (hist.data && !loaded.current) { loaded.current = true; setMsgs(hist.data.map((m) => ({ role: m.role, content: m.content, meta: m.meta ? ({ ...m.meta, answer: m.content } as AskResult) : undefined }))) } }, [hist.data])
+  const clear = useMutation({ mutationFn: () => api.delete('/ask/history'), onSuccess: () => { setMsgs([]); qc.invalidateQueries({ queryKey: ['ask-history'] }) } })
   const [text, setText] = useState('')
   const end = useRef<HTMLDivElement>(null)
   const ask = useMutation({
-    mutationFn: (q: string) => api.post<AskResult>('/ask', { question: q, history: msgs.slice(-8).map(({ role, content }) => ({ role, content })) }),
+    mutationFn: (q: string) => api.post<AskResult>('/ask', { question: q }),
     onSuccess: (r) => setMsgs((m) => [...m, { role: 'assistant', content: r.answer, meta: r }]),
     onError: (e) => setMsgs((m) => [...m, { role: 'assistant', content: `Sorry — ${(e as Error).message}` }]),
   })
@@ -49,7 +55,7 @@ export default function AskPage() {
     <div>
       <ScenarioBanner />
       <PageHeader title="Ask AI" sub="Ask a question in plain words. Answers use only the stored analysis and say clearly when there is not enough data."
-        right={meta.data && <span className="rounded-md border border-dashed px-2 py-1 text-xs" title={meta.data.llm.available ? 'An AI model writes the wording; every figure comes from the stored data.' : 'No AI model is connected, so answers are read directly from the stored analysis.'}>{meta.data.llm.available ? 'AI model connected' : 'Basic mode (no AI model connected)'}</span>} />
+        right={<div className="flex items-center gap-2">{msgs.length > 0 && <Button variant="outline" size="sm" disabled={clear.isPending} onClick={() => { if (confirm('Clear your saved conversation?')) clear.mutate() }}><Trash2 data-icon="inline-start" />Clear conversation</Button>}{meta.data && <span className="rounded-md border border-dashed px-2 py-1 text-xs" title={meta.data.llm.available ? 'An AI model writes the wording; every figure comes from the stored data.' : 'No AI model is connected, so answers are read directly from the stored analysis.'}>{meta.data.llm.available ? 'AI model connected' : 'Basic mode (no AI model connected)'}</span>}</div>} />
       <Card className="mx-auto max-w-4xl">
         <CardContent className="flex min-h-[60vh] flex-col gap-3">
           <div className="flex-1 space-y-3" aria-live="polite">

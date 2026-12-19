@@ -24,9 +24,22 @@ class Base(DeclarativeBase):
     metadata = MetaData(naming_convention=NAMING)
 
 
+def normalize_url(url: str) -> str:
+    """Accepts the connection string exactly as Neon / Heroku / Supabase show it (postgres:// or postgresql://) and selects the psycopg 3 driver."""
+    for old in ("postgres://", "postgresql://"):
+        if url.startswith(old):
+            return "postgresql+psycopg://" + url[len(old):]
+    return url
+
+
 def make_engine(url: str | None = None):
-    url = url or get_settings().database_url
+    url = normalize_url(url or get_settings().database_url)
     kwargs = {}
+    if url.startswith("postgresql"):
+        # Neon scales to zero and closes idle connections: test each pooled connection before use and recycle them regularly.
+        kwargs.update(pool_pre_ping=True, pool_recycle=240, pool_size=5, max_overflow=5)
+        if "-pooler" in url:      # Neon's pooled endpoint is PgBouncer in transaction mode: server-side prepared statements must be off
+            kwargs["connect_args"] = {"prepare_threshold": None}
     if url.startswith("sqlite"):
         kwargs["connect_args"] = {"check_same_thread": False, "timeout": 30}
     engine = create_engine(url, **kwargs)

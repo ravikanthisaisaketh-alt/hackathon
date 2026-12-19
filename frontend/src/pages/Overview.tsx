@@ -29,7 +29,7 @@ export default function OverviewPage() {
   const [search, setSearch] = useState('')
   const [showAll, setShowAll] = useState(false)
 
-  const feats = map.data?.features ?? []
+  const feats = useMemo(() => map.data?.features ?? [], [map.data])
   const sel = useMemo(() => feats.find((f) => f.properties.id === selected)?.properties ?? null, [feats, selected])
   const legend = useMemo(() => (map.data ? legendFor(map.data, disease) : null), [map.data, disease])
   const o = ov.data

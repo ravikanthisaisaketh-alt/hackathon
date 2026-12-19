@@ -88,6 +88,13 @@ The whole interface was redesigned for non-technical officials (new friendly loo
 - **Resource moves are geographically validated:** only the same or an adjacent district, within the distance limit, with known locations; otherwise "No suitable transfer is currently available" with the reason.
 - Missing ICU/staff/ventilator figures are treated as *unknown*, not zero. Interactive: filters by alert level / disease group / time frame, district and hospital search, clickable status tiles, expandable details.
 
+## Neon (PostgreSQL) and end-to-end check
+1. Create a project at neon.tech and copy its connection string.
+2. `cd backend && .venv/bin/python -m app.migrate_db --to "<connection string>"` copies every table (verifies row counts, resets id sequences; refuses to overwrite a non-empty database without `--force`).
+3. Put `EWS_DATABASE_URL=<connection string>` in `backend/.env` and restart. (`postgres://` / `postgresql://` URLs are accepted as Neon shows them.)
+4. Check the whole flow: `cd backend && .venv/bin/python scripts/e2e_flow.py` (upload → analysis → dashboards → approvals → AI chat memory → community → field sync). It was run against PostgreSQL 18 with no errors.
+AI: set `GEMINI_API_KEY` (or `ANTHROPIC_API_KEY`) in `backend/.env`. Each user's Ask-AI conversation is stored in the database (`chat_messages`) and given to the model as context; "Clear conversation" deletes it.
+
 ## Data honesty
 | Data | Source |
 |---|---|

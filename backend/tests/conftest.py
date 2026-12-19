@@ -7,6 +7,9 @@ from pathlib import Path
 _TMP = Path(tempfile.mkdtemp(prefix="ews-tests-"))
 os.environ["EWS_DATABASE_URL"] = f"sqlite:///{_TMP / 'template.db'}"   # must be set before importing app
 os.environ["EWS_SCHEDULER_ENABLED"] = "false"
+os.environ["EWS_SKIP_DOTENV_KEYS"] = "1"          # tests never use real AI keys from .env
+for _k in ("ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"):
+    os.environ.pop(_k, None)
 
 import numpy as np  # noqa: E402
 import pytest  # noqa: E402
@@ -80,3 +83,17 @@ def _reset_rate_limiters():
     public._HITS.clear(); public._LOOKUPS.clear()
     auth._FAILS.clear()
     yield
+
+
+# ---- test layers: `pytest -m unit`, `-m integration`, `-m system` (see scripts/test.sh) -----------------------------
+_LAYER = {"test_risk_rules": "unit", "test_readiness": "unit", "test_allocation": "unit", "test_scenarios": "unit", "test_weather_models": "unit", "test_resources": "unit",
+          "test_auth": "integration", "test_api": "integration", "test_ingestion": "integration", "test_field": "integration", "test_community": "integration", "test_feedback": "integration", "test_deploy": "integration",
+          "test_e2e_demo": "system"}
+
+
+def pytest_collection_modifyitems(items):
+    import pytest as _pytest
+    for it in items:
+        layer = _LAYER.get(it.module.__name__.split(".")[-1])
+        if layer:
+            it.add_marker(getattr(_pytest.mark, layer))

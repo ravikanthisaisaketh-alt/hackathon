@@ -24,7 +24,7 @@ def meta(db: Session = Depends(get_db)):
     import os
     run = rv.latest_run(db)
     return {"scenario": rv.scenario(db), "latest_run": rv.run_meta(run),
-            "llm": {"available": bool(os.environ.get("ANTHROPIC_API_KEY")), "model": os.environ.get("EWS_CLAUDE_MODEL", "claude-opus-5-5")},
+            "llm": {"available": bool(os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")), "model": (os.environ.get("EWS_CLAUDE_MODEL", "claude-opus-5-5") if os.environ.get("ANTHROPIC_API_KEY") else os.environ.get("EWS_GEMINI_MODEL", "gemini-flash-lite-latest"))},
             "levels": list(LEVELS), "categories": {c: CATEGORY_LABEL[c] for c in CATEGORIES}}
 
 

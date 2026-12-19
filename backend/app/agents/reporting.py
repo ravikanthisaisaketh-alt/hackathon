@@ -20,6 +20,7 @@ from ..models import (
     ActionBrief, ActionEvent, Alert, Anomaly, AppConfig, DemandForecast, District, PipelineRun, Report, SpatialSignal, utcnow,
 )
 from ..services import risk_view as rv
+from ..services.data_asof import data_as_of
 from . import integration
 from .common import CATEGORIES, CATEGORY_LABEL, DISEASE_NAME, DISEASES_BY_CAT, LEVELS, detection_settings, level_for, risk_settings, sat
 from .forecast import FEATURES, ForecastService
@@ -39,7 +40,7 @@ def _wx_index(cat: str, r) -> float:
     return min(1.0, min(g("heat_days_w0") + g("heat_days_next"), 5) / 5 * 0.6 + max(0.0, min(1.0, (g("tmax_next") - 38) / 6)) * 0.4)
 
 
-def backtest(db: Session, weeks: int = 12) -> dict:
+def backtest(db: Session, weeks: int = 12, return_df: bool = False):
     t0 = time.time()
     clean, _ = integration.build(db)
     cfg, det = risk_settings(db), detection_settings(db)
@@ -100,20 +101,30 @@ def backtest(db: Session, weeks: int = 12) -> dict:
         out["series"][cat] = [{"week": (r.week + pd.Timedelta(days=7)).date().isoformat(), "predicted": round(r.pred_cases), "actual": round(r.act_cases)} for r in g.itertuples()]
     out["overall"] = {"alert_watch_plus": conf(df.level7.isin(["Watch", "High Alert", "Critical"])), "alert_high_plus": conf(df.level7.isin(["High Alert", "Critical"]))} if len(df) else {}
     out["seconds"] = round(time.time() - t0, 1)
-    return out
+    return (out, df) if return_df else out
 
 
 def get_backtest(db: Session, refresh: bool = False) -> dict | None:
     row = db.get(AppConfig, "backtest")
     if row and not refresh:
         return row.value
-    val = backtest(db)
+    val, df = backtest(db, return_df=True)
+    _store(db, "backtest", val)
+    # the per-week records behind the aggregates feed the per-district feedback page (agents/feedback.py)
+    recs = [{"cat": r.cat, "did": int(r.did), "week": r.week.date().isoformat(), "pred_cases": round(r.pred_cases, 2), "act_cases": r.act_cases, "last_cases": r.last_cases,
+             "score_7d": round(r.s7, 1), "level_7d": r.level7, "surge": bool(r.surge)} for r in df.itertuples()]
+    _store(db, "backtest_records", {"generated_at": val["generated_at"], "train_cutoff": val["train_cutoff"], "eval_weeks": val["eval_weeks"], "surge_definition": val["surge_definition"],
+                                    "method": val["method"], "records": recs})
+    db.flush()
+    return val
+
+
+def _store(db: Session, key: str, val: dict) -> None:
+    row = db.get(AppConfig, key)
     if row:
         row.value = val
     else:
-        db.add(AppConfig(key="backtest", value=val))
-    db.flush()
-    return val
+        db.add(AppConfig(key=key, value=val))
 
 
 # ------------------------------------------------------------------------------------------------------
@@ -146,10 +157,10 @@ def _content(db: Session, run_id: int, kind: str) -> dict:
               db.scalars(select(SpatialSignal).where(SpatialSignal.run_id == run_id, SpatialSignal.kind == "spread").order_by(SpatialSignal.strength.desc()).limit(6))]
     quality = (run.summary or {}).get("quality", {})
     content = {
-        "kind": kind, "run_id": run_id, "as_of_week": run.as_of_week.isoformat() if run.as_of_week else None, "generated_at": utcnow().isoformat() + "Z",
+        "data_as_of": data_as_of(db), "kind": kind, "run_id": run_id, "as_of_week": run.as_of_week.isoformat() if run.as_of_week else None, "generated_at": utcnow().isoformat() + "Z",
         "scenario": rv.scenario(db),
-        "headline": f"{counts.get('Critical', 0)} Critical, {counts.get('High Alert', 0)} High Alert, {counts.get('Watch', 0)} Watch districts; "
-                    f"7-day outlook: {counts7.get('Critical', 0)} Critical, {counts7.get('High Alert', 0)} High Alert.",
+        "headline": f"{counts.get('Critical', 0)} Critical Alert, {counts.get('High Alert', 0)} High Alert, {counts.get('Watch', 0)} Moderate Alert districts; "
+                    f"7-day outlook: {counts7.get('Critical', 0)} Critical Alert, {counts7.get('High Alert', 0)} High Alert.",
         "levels_now": {l: counts.get(l, 0) for l in LEVELS}, "levels_7d": {l: counts7.get(l, 0) for l in LEVELS},
         "top_districts": top, "ranking": [{"district": r["district"], "level": r["level"], "score": r["score"], "level_7d": r["level_7d"], "score_7d": r["score_7d"],
                                            "category": CATEGORY_LABEL[r["category"]], "advisory": r["advisory"]} for r in ranking],

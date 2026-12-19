@@ -1,8 +1,9 @@
-import { AlertTriangle, CheckCircle2, CircleSlash, Clock, Eye, FlaskConical, Radio, ShieldAlert, Siren, Upload } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, CircleHelp, CircleSlash, Clock, Eye, FlaskConical, Radio, ShieldAlert, Siren, Upload } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { cn } from '@/lib/utils'
 import type { Band, FreshnessItem, Freshness, Level } from '@/lib/types'
-import { BAND_COLOR, FRESH_COLOR, FRESH_LABEL, LEVEL_COLOR } from '@/lib/viz'
+import { BAND_COLOR, FRESH_COLOR, FRESH_LABEL } from '@/lib/viz'
+import { LEVEL_HELP, LEVEL_LABEL, STATUS_COLOR, statusOf, type DataStatus } from '@/lib/labels'
 
 function Pill({ color, icon, children, className }: { color: string; icon: ReactNode; children: ReactNode; className?: string }) {
   // Text stays in the foreground ink; the colored icon + tinted ring carry the state.
@@ -44,9 +45,11 @@ export function ProvenanceBadge({ p }: { p: FreshnessItem['provenance'] }) {
   )
 }
 
-const LEVEL_ICON = { Normal: CheckCircle2, Watch: Eye, 'High Alert': AlertTriangle, Critical: Siren }
-export function RiskBadge({ level, className }: { level: Level | null | undefined; className?: string }) {
-  if (!level) return <span className="text-xs text-muted-foreground">—</span>
-  const Icon = LEVEL_ICON[level]
-  return <Pill color={LEVEL_COLOR[level]} icon={<Icon className="size-3.5" />} className={className}>{level}</Pill>
+const LEVEL_ICON = { Normal: CheckCircle2, Watch: Eye, 'High Alert': AlertTriangle, Critical: Siren, Insufficient: CircleHelp }
+/** Risk status: ALWAYS a colour + icon + readable label (never colour alone). A Normal level that data cannot confirm is shown as Insufficient Data. */
+export function RiskBadge({ level, dataStatus, className, title }: { level: Level | null | undefined; dataStatus?: DataStatus; className?: string; title?: string }) {
+  const st = statusOf(level, dataStatus)
+  if (!st) return <span className="text-xs text-muted-foreground">—</span>
+  const Icon = LEVEL_ICON[st]
+  return <Pill color={STATUS_COLOR[st]} icon={<Icon className="size-3.5" />} className={cn(st === 'Insufficient' && 'border-dashed', className)}><span title={title ?? LEVEL_HELP[st]}>{LEVEL_LABEL[st]}</span></Pill>
 }

@@ -58,7 +58,7 @@ def map_districts(db: Session = Depends(get_db)):
             "readiness_score": r.get("readiness_score"), "readiness_band": r.get("readiness_band"),
             "bed_occupancy_pct": r.get("bed_occupancy_pct"), "icu_occupancy_pct": r.get("icu_occupancy_pct"),
             "facilities": r.get("facilities", 0), "low_stock_items": r.get("low_stock_items", []),
-            "risk": ({c: {k: v[k] for k in ("score", "level", "score_7d", "level_7d", "weather_advisory", "lead_disease", "data_confidence")} for c, v in risk[d.id].items()}
+            "risk": ({c: {k: v[k] for k in ("score", "level", "score_7d", "level_7d", "weather_advisory", "lead_disease", "data_confidence", "data_status", "data_note")} for c, v in risk[d.id].items()}
                      | {"overall": rv.overall(risk[d.id])}) if d.id in risk else None,
         }})
     return {"type": "FeatureCollection", "latest_week": wk.isoformat() if wk else None, "run": rv.run_meta(run), "features": feats}

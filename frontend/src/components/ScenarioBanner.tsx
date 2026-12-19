@@ -12,9 +12,9 @@ export default function ScenarioBanner() {
   const { data } = useMeta()
   if (!data?.scenario) return null
   return (
-    <div role="note" className="mb-4 flex items-start gap-2 rounded-lg border border-dashed border-foreground/30 bg-muted/60 px-3 py-2 text-sm">
-      <FlaskConical className="mt-0.5 size-4 shrink-0" />
-      <div><b>{data.scenario.name}.</b> <span className="text-muted-foreground">{data.scenario.description} Nothing here is a real outbreak.</span></div>
+    <div role="note" className="mb-5 flex items-start gap-3 rounded-2xl border border-amber-400/50 bg-amber-50 px-4 py-3 text-sm text-amber-950 dark:bg-amber-500/10 dark:text-amber-100">
+      <FlaskConical className="mt-0.5 size-4 shrink-0" aria-hidden />
+      <div><b>{data.scenario.name}.</b> <span className="opacity-80">{data.scenario.description} Nothing here is a real outbreak.</span></div>
     </div>
   )
 }

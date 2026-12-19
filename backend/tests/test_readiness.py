@@ -60,3 +60,14 @@ def test_no_icu_is_flagged():
 @pytest.mark.parametrize("score,expected", [(75, "Ready"), (74.9, "Strained"), (50, "Strained"), (49.9, "Overstretched"), (None, None)])
 def test_band_edges(score, expected):
     assert band(score) == expected
+
+
+def test_unreported_icu_staff_and_ventilators_are_unknown_not_empty_or_fully_staffed():
+    full = score_facility(healthy(general_beds_occupied=95), GOOD)
+    s = healthy(general_beds_occupied=95, icu_beds_occupied=None, doctors_present=None, nurses_present=None, ventilators_in_use=None)
+    r = score_facility(s, GOOD)
+    assert r["components"]["icu"] is None and r["components"]["staff"] is None                       # left out, not treated as 100% free / fully staffed
+    assert "ICU occupancy not reported" in r["flags"] and "Staff attendance not fully reported" in r["flags"]
+    assert r["score"] is not None and r["score"] <= full["score"] + 1                               # unknown must never make a hospital look better than known-good data
+    wrongly_zero = score_facility(healthy(general_beds_occupied=95, icu_beds_occupied=0, doctors_present=10, nurses_present=30, ventilators_in_use=0), GOOD)
+    assert wrongly_zero["components"]["icu"] == 100.0                                                 # ...which is what treating missing as zero used to give

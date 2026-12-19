@@ -10,5 +10,6 @@ cd "$(dirname "$0")"
 trap 'kill 0' EXIT
 # scheduler off: a live weather refresh must not overwrite the scenario's simulated weather
 (cd backend && EWS_DATABASE_URL="sqlite:///$PWD/data/demo.db" EWS_SCHEDULER_ENABLED=false .venv/bin/uvicorn app.main:app --port 8000) &
-(cd frontend && npm run dev -- --host 127.0.0.1) &
+# Serve the PRODUCTION build: it registers the service worker that lets /field work with no connection (the dev server cannot).
+(cd frontend && npm run build >/dev/null && npx vite preview --host 127.0.0.1 --port 5173 --strictPort) &
 wait

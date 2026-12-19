@@ -76,5 +76,7 @@ def _reset_rate_limiters():
     """Login throttle and Ask-AI limiter are in-memory per process: isolate tests from each other."""
     from app.routers import ask, auth
     ask._HITS.clear()
+    from app.routers import public
+    public._HITS.clear(); public._LOOKUPS.clear()
     auth._FAILS.clear()
     yield

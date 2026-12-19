@@ -11,7 +11,7 @@ from .config import get_settings
 from .db import Base, SessionLocal, engine
 from . import models  # noqa: F401  (register all tables before create_all)
 from .models import District
-from .routers import auth, briefs, data, districts, hospitals, ingest, overview, pipeline, reports, risk, weather, ask
+from .routers import allocation, auth, community as community_router, feedback as feedback_router, field as field_router, public, scenarios, briefs, data, districts, hospitals, ingest, overview, pipeline, reports, risk, weather, ask
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -36,7 +36,7 @@ app.add_middleware(CORSMiddleware, allow_origins=get_settings().cors_origins, al
                    allow_methods=["GET", "POST", "PUT"], allow_headers=["Authorization", "Content-Type"])
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 
-for r in (auth.router, districts.router, hospitals.router, weather.router, overview.router, data.router, ingest.router, risk.router, briefs.router, pipeline.router, reports.router, ask.router):
+for r in (auth.router, districts.router, hospitals.router, weather.router, overview.router, data.router, ingest.router, risk.router, briefs.router, pipeline.router, reports.router, ask.router, allocation.router, feedback_router.router, scenarios.router, community_router.router, public.router, field_router.router):
     app.include_router(r)
 
 

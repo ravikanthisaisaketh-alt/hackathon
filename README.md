@@ -4,7 +4,7 @@ Predicts district-level health risk about 7 days ahead for Andhra Pradesh by com
 counts** and **hospital capacity** through a multi-agent pipeline, and turns it into prioritised preventive actions that
 **an officer must approve**. Primary user: the District Medical & Health Officer (DMHO).
 
-**Status: Sprints 1–4 built, plus High-tier 9.4 #4, #5, #9** — data integration, risk engine, geospatial/demand/action agents, coordinator,
+**Status: Sprints 1–4 built, plus High-tier 9.4 #4, #5, #9 and the remaining 9.4 #6, #8, #10, #11, #12** — data integration, risk engine, geospatial/demand/action agents, coordinator,
 approval workflow, reports, Ask AI, a monsoon-dengue demo scenario, disease-specific weather models, hospital resource forecasting with
 redistribution, and an AI situation briefing.
 
@@ -54,6 +54,40 @@ Every run records a per-agent trace (Agent pipeline page).
   pre-computed data (no pipeline re-run), and attaches **charts/tables, source references and a computed confidence indicator** (freshness, report
   completeness, model confidence, forecast uncertainty). Those are computed deterministically, never by the LLM. One-click situation briefing.
 
+## Remaining 9.4 features (#6, #8, #10, #11, #12)
+All five sit beside the agent pipeline: they read the stored run and live capacity, or add their own tables. None changes a risk score or level.
+- **#8 Predictive resource allocation** (`agents/allocation.py`, page *Resource allocation*): a state-wide recommender for a limited budget of medical teams
+  and supply units. Priority = risk severity × (base + population exposure + resource gap) × travel factor; density is never used. Four strategies are
+  computed side by side (risk-weighted with diminishing returns — provably optimal for that objective, worst-first, equal spread, population-proportional) with
+  protection / unmet-need / reach / distance metrics and a budget curve, plus network-wide medicine rebalancing (risk-weighted vs nearest-first). Advisory only.
+- **#10 Prediction accuracy & model feedback** (`agents/feedback.py`, page *Model feedback*): stored 7-day predictions are compared with case data loaded
+  afterwards (**live**, "pending" until the week is reported) and with a leak-free walk-forward **backtest**. Per district × category: false alerts, missed events,
+  signed over/under-estimation, calibration by predicted level, largest errors. A model **version history** records every change to settings/features/logic;
+  each pipeline run is tagged with its version. Always labelled self-evaluation against simulated/sample data.
+- **#6 Scenario simulator** (`agents/scenarios.py`, page *Scenario simulator*): "what if heavy rain continues N weeks", "heatwave N weeks", "cases ×m in a district";
+  best / expected / worst side by side, and up to two preventive strategies (vector control, safe water, heat plan, early care, pre-positioned stock, surge beds)
+  compared with each other and with doing nothing, including hospital needs. Effect sizes are **adjustable assumptions, not estimates**; scenarios, not predictions.
+- **#11 Community reporting** (`services/community.py`; public page **/report**, staff page *Community reports*): no-login form for stagnant water, mosquito
+  breeding and heat concerns with GPS or manual location and an optional photo. No personal data is accepted (phone/e-mail/ID patterns are rejected), photos are
+  re-encoded without EXIF and shown only to staff, per-address throttle + honeypot. Duplicates (same hazard family within 75 m or same named area, 14 days) become
+  confirmations; evidence points auto-validate; validated reports go to the district queue. **Correlation:** ≥3 validated sites in a district whose category risk is
+  already High Alert+ "reinforce" that alert (badge + audit event); in a quieter district they only recommend an inspection. Reports never change a risk score.
+- **#12 Offline-first field surveillance** (`services/field.py`, page *Field surveillance*): inspections are saved to IndexedDB first and synced when online
+  (idempotent, client ids). The server detects exact replays, double entries, **conflicting counts** (both kept, flagged, supervisor resolves) and stale edits, and
+  a coverage view shows which areas are on time / incomplete / overdue / never reported, with reporting delay and time spent on the device.
+  **Offline use needs the production build** (`./run-demo.sh` serves it; `npm run dev` cannot register the service worker).
+
+## Plain-language redesign and data-quality pass
+The whole interface was redesigned for non-technical officials (new friendly look: calm teal palette, larger type, rounded cards, grouped navigation, global search, mobile menu).
+- **Alert levels, not scores:** Normal / Moderate Alert / High Alert / Critical Alert / **Insufficient Data** (grey). Colour is always paired with an icon and a label; numeric scores sit inside "View details".
+  A district whose latest report is missing is shown as Insufficient Data (never as Normal, never as zero cases).
+- **Each disease group has its own status** (mosquito-borne, water-borne, heat); they are never averaged. The only combined view is "highest alert among the groups", and says so.
+- **Every AI answer and forecast shows "Data as of: DD/MM/YYYY, HH:MM"** (IST) from the stored analysis, with each source's own time one click away. If the data cannot support an answer, the AI says
+  "There is not enough available data to provide a reliable answer." AI figures that are not in the data are rejected; reported facts, assessments and estimates are labelled separately.
+- **Hospital-demand estimates state their assumptions** (population considered, assumed %, reference period, limitations) with the full calculation one click away.
+- **Resource moves are geographically validated:** only the same or an adjacent district, within the distance limit, with known locations; otherwise "No suitable transfer is currently available" with the reason.
+- Missing ICU/staff/ventilator figures are treated as *unknown*, not zero. Interactive: filters by alert level / disease group / time frame, district and hospital search, clickable status tiles, expandable details.
+
 ## Data honesty
 | Data | Source |
 |---|---|
@@ -66,11 +100,13 @@ Every run records a per-agent trace (Agent pipeline page).
 
 ## Layout
 `backend/app/agents/` (one module per agent + `coordinator.py`), `services/` (ingestion, readiness, views), `routers/`, `demo_scenario.py`;
-`frontend/src/pages/` (Overview, DistrictPage, Briefs, Hospitals, Ask, Reports, Agents, DataPage).
+`frontend/src/pages/` (Overview, DistrictPage, Briefs, Hospitals, Allocation, Scenarios, Accuracy, Community, Field, ReportHazard (public), Ask, Reports, Agents, DataPage).
 
 ## Known limits
 - SQLite for the MVP; portable types for a later PostgreSQL+PostGIS move (add Alembic, geometry column).
 - Forecast models are trained on simulated history; holdout skill vs "same as last week" is modest (≈10–20%).
-- Not built (explicitly out of scope): 9.4 #5, #6, #8, #9, #10, #11, #12. LLM is used only for Ask AI, not for drafting briefs (playbooks are deterministic by design).
+- LLM is used only for Ask AI, not for drafting briefs (playbooks are deterministic by design).
+- Field-surveillance area names, community-report and field-survey history in the demo are **simulated** (refs `SIM-…`, source `simulated`). Citizen photos/uploads
+  live in `backend/data/uploads/` (git-ignored). The public form has no CAPTCHA; its throttle is per client address and in-memory.
 - JWT in localStorage and an in-memory login throttle are demo-grade. Frontend bundle ≈1 MB (code-splitting is a cheap later win).
 # hackathon

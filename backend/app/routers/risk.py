@@ -11,7 +11,8 @@ from ..agents.common import CATEGORIES, CATEGORY_LABEL, DISEASE_NAME, LEVELS, de
 from ..db import get_db
 from ..deps import current_user, require_roles
 from ..models import Alert, Anomaly, AppConfig, DemandForecast, District, SpatialSignal
-from ..services import demand_view
+from ..services import community, demand_view
+from ..services.data_asof import data_as_of
 from ..services import risk_view as rv
 from ..services.hospital_view import facility_views
 
@@ -40,11 +41,12 @@ def overview(db: Session = Depends(get_db)):
         r = table.get(a.district_id, {}).get(a.category, {})
         alerts.append({"id": a.id, "district_id": a.district_id, "district": names[a.district_id], "category": a.category, "level": a.level, "status": a.status,
                        "escalated": a.escalated, "headline": a.headline, "score": r.get("score"), "score_7d": r.get("score_7d"),
-                       "top_factors": [f["label"] for f in r.get("factors", [])[:2]], "brief_id": a.brief_id})
+                       "top_factors": [f["label"] for f in r.get("factors", [])[:2]], "brief_id": a.brief_id,
+                       "community": community.for_context(db, a.district_id, a.category, table)})
     alerts.sort(key=lambda x: (-LEVELS.index(x["level"]), -(x["score"] or 0)))
     counts = {l: sum(1 for r in ranking if r["level"] == l) for l in LEVELS}
     counts7 = {l: sum(1 for r in ranking if r["level_7d"] == l) for l in LEVELS}
-    return {"run": rv.run_meta(run), "ranking": ranking, "alerts": alerts[:12], "counts": counts, "counts_7d": counts7,
+    return {"data_as_of": data_as_of(db), "run": rv.run_meta(run), "ranking": ranking, "alerts": alerts[:12], "counts": counts, "counts_7d": counts7,
             "advisories": [r["district"] for r in ranking if r["advisory"] and r["level_rank"] <= 1], "moran_i": (run.summary or {}).get("moran_i")}
 
 
@@ -65,13 +67,14 @@ def district_risk(district_id: int, db: Session = Depends(get_db)):
     alerts = db.scalars(select(Alert).where(Alert.district_id == district_id, Alert.status.in_(["under_review", "open", "acknowledged", "assigned"]))).all()
     rank = next((i + 1 for i, r in enumerate(rv.ranked(db, rv.risk_table(db, run.id))) if r["district_id"] == district_id), None)
     return {
-        "run": rv.run_meta(run), "district": {"id": d.id, "name": d.name, "region": d.region, "population": d.population, "density": round(d.density, 1)},
+        "data_as_of": data_as_of(db), "run": rv.run_meta(run), "district": {"id": d.id, "name": d.name, "region": d.region, "population": d.population, "density": round(d.density, 1)},
         "overall": rv.overall(cats) if cats else None, "rank": rank, "categories": cats,
         "anomalies": [{"disease": a.disease_code, "disease_name": DISEASE_NAME[a.disease_code], "week_start": a.week_start.isoformat(), "kind": a.kind, "z": a.z_score,
                        "observed": a.observed, "expected": a.expected, "confidence": a.confidence, "explanation": a.explanation} for a in anoms if a.kind != "elevated" or a.week_start >= anoms[0].week_start - timedelta(days=7)],
         "spatial": [{"kind": s.kind, "category": s.category, "from": names.get(s.district_id), "to": names.get(s.target_id), "strength": s.strength, "detail": s.detail} for s in sig],
         "demand": dem.detail if dem else None, "weather": (wa.value["districts"].get(str(district_id)) if wa else None),
         "alerts": [{"id": a.id, "category": a.category, "level": a.level, "status": a.status, "headline": a.headline} for a in alerts],
+        "community": {c: community.for_context(db, district_id, c, {district_id: cats}) for c in cats},
         "facilities": [{"id": f["id"], "name": f["name"], "type_label": f["type_label"], "readiness": f["readiness"]["score"], "band": f["readiness"]["band"],
                         "bed_occupancy_pct": f["beds"]["occupancy_pct"] if f["beds"] else None} for f in facility_views(db, district_id)],
     }

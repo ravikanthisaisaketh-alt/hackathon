@@ -69,6 +69,8 @@ def seed_reference(db: Session) -> None:
                         population=int(round(r.pop_k * 1000 * scale, -2)), population_basis=POPULATION_BASIS,
                         area_km2=round(area_km2(g), 1), geometry=geo[r.name]))
     db.flush()
+    from .services import field
+    field.ensure_areas(db)
     ids = {d.code: d.id for d in db.scalars(select(District))}
     codes = list(geoms)
     for i, a in enumerate(codes):

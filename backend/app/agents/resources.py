@@ -56,24 +56,44 @@ def _pct(a, b):
     return 100.0 * a / b if b else 0.0
 
 
+def check_pair(f: dict, g: dict, adjacency: dict[int, list[int]], limit_km: float) -> tuple[float | None, str]:
+    """Is moving something between these two facilities geographically sensible?  Returns (distance_km or None, explanation).
+    Requires known coordinates for BOTH, and the same district or an ADJACENT one, and a distance within the limit. Nothing is assumed."""
+    if g["id"] == f["id"]:
+        return None, "same facility"
+    for x in (f, g):
+        if x.get("lat") is None or x.get("lon") is None:
+            return None, f"{x['name']} has no recorded location"
+    same = g["did"] == f["did"]
+    if not (same or g["did"] in adjacency.get(f["did"], [])):
+        return None, "not in the same or an adjacent district"
+    d = km((f["lat"], f["lon"]), (g["lat"], g["lon"]))
+    if d > limit_km:
+        return None, f"{d:.0f} km apart, beyond the {limit_km:g} km limit"
+    return d, ("same district" if same else "adjacent district") + f", {d:.0f} km apart (limit {limit_km:g} km)"
+
+
 def plan_transfers(fstate: dict[int, list[dict]], demand: dict, adjacency: dict[int, list[int]], names: dict, A: dict) -> list[dict]:
+    return plan_transfers_ex(fstate, demand, adjacency, names, A)[0]
+
+
+def plan_transfers_ex(fstate: dict[int, list[dict]], demand: dict, adjacency: dict[int, list[int]], names: dict, A: dict) -> tuple[list[dict], list[dict]]:
+    """Returns (transfers, unresolved). `unresolved` lists problems no suitable nearby facility could absorb, with the reason — never silently dropped."""
     R = A["redistribution"]
     allf = [dict(f, did=did) for did, fl in fstate.items() for f in fl]
     by_id = {f["id"]: f for f in allf}
     transfers: list[dict] = []
+    unresolved: list[dict] = []
 
     def near(f, g):
-        if g["id"] == f["id"] or not (g["did"] == f["did"] or g["did"] in adjacency.get(f["did"], [])):
-            return None
-        d = km((f["lat"], f["lon"]), (g["lat"], g["lon"]))
-        return d if d <= R["max_transfer_km"] else None
+        return check_pair(f, g, adjacency, R["max_transfer_km"])[0]
 
     def brief(f):
         return {"id": f["id"], "name": f["name"], "type": f["type"], "district_id": f["did"], "district": names[f["did"]]}
 
     def move(kind, f, g, qty, dist, reason, unit, item=None, item_name=None, extra=None):
         transfers.append({"kind": kind, "item": item, "item_name": item_name, "from": brief(f), "to": brief(g), "quantity": int(qty), "unit": unit,
-                          "distance_km": round(dist), "cross_district": g["did"] != f["did"], "reason": reason, **(extra or {})})
+                          "distance_km": round(dist), "cross_district": g["did"] != f["did"], "reason": reason, "location_check": check_pair(f, g, adjacency, R["max_transfer_km"])[1], **(extra or {})})
 
     # ---- beds, then ICU
     for kind, tot_k, proj_k, unit, label in (("beds", "beds_total", "proj_beds", "patients", "bed"), ("icu", "icu_total", "proj_icu", "ICU patients", "ICU")):
@@ -104,6 +124,16 @@ def plan_transfers(fstate: dict[int, list[dict]], demand: dict, adjacency: dict[
                     f[proj_k] -= q
                     g[proj_k] += q
                     excess -= q
+            if excess >= max(min_q, 1):
+                nearby = [g for g in allf if g["id"] != f["id"] and near(f, g) is not None]
+                able = [g for g in nearby if g[tot_k] > 0 and (kind == "beds" or g["type"] != "CHC")]
+                if not nearby:
+                    why = f"No other hospital in the same or an adjacent district lies within {R['max_transfer_km']:g} km."
+                elif not able:
+                    why = "Nearby hospitals cannot run an ICU." if kind == "icu" else "Nearby hospitals report no bed capacity."
+                else:
+                    why = f"The {len(able)} nearby hospital(s) have no spare capacity (they would exceed {R['receiver_ceiling_pct']:g}% occupancy)."
+                unresolved.append({"kind": kind, "facility": brief(f), "excess": round(excess, 1), "occupancy_pct": round(_pct(f[proj_k], f[tot_k])), "reason": "No suitable transfer is currently available. " + why})
 
     # ---- medicines: facilities that would run short under the projected surge vs nearby facilities with surplus
     for code, item in SUPPLY_ITEMS.items():
@@ -133,6 +163,11 @@ def plan_transfers(fstate: dict[int, list[dict]], demand: dict, adjacency: dict[
                      f"{g['name']} holds {g['cover']:.0f} days.", item.unit, item=code, item_name=item.name, extra={"to_cover_days": round(r["cover"], 1), "from_cover_days": round(g["cover"])})
                 surplus[g["id"]] -= q
                 need -= q
+            if need >= 1:
+                near_any = [g for g in rows if near(r, g) is not None]
+                unresolved.append({"kind": "medicine", "item": code, "item_name": item.name, "facility": brief(r), "excess": round(need), "reason": "No suitable transfer is currently available. " + (
+                    f"No other facility in the same or an adjacent district lies within {R['max_transfer_km']:g} km." if not near_any else
+                    f"Nearby facilities do not hold a surplus of {item.name} (they would drop below {R['med_surplus_days']:g} days of cover).")})
 
     # priority: relative size of the problem, then nearer first
     def sev(t):
@@ -140,9 +175,52 @@ def plan_transfers(fstate: dict[int, list[dict]], demand: dict, adjacency: dict[
     patients = sorted((t for t in transfers if t["kind"] != "medicine"), key=lambda t: (sev(t), t["distance_km"]))[:40]
     meds = sorted((t for t in transfers if t["kind"] == "medicine"), key=lambda t: (t.get("to_cover_days", 99), t["distance_km"]))[:30]
     transfers = patients + meds                    # patient-flow recommendations first, then the most urgent stock moves
+    # last line of defence: re-validate every recommendation from the raw coordinates before it can be shown
+    ok = []
+    for t in transfers:
+        f, g = by_id.get(t["from"]["id"]), by_id.get(t["to"]["id"])
+        if f and g and t["quantity"] > 0 and check_pair(f, g, adjacency, R["max_transfer_km"])[0] is not None:
+            ok.append(t)
+    transfers = ok
     for i, t in enumerate(transfers, 1):
         t["id"] = f"T{i}"
-    return transfers
+    unresolved.sort(key=lambda u: (-u.get("occupancy_pct", 0), u["facility"]["name"]))
+    return transfers, unresolved[:40]
+
+
+LEVEL_PLAIN = {"Watch": "Moderate Alert", "High Alert": "High Alert", "Critical": "Critical Alert", "Normal": "Normal"}
+
+
+def demand_basis(method: str, pop: int, level: str, sc: dict, d2: dict, A: dict, target_week: str | None) -> dict:
+    """Plain-language statement of WHAT the hospital-demand figure assumes, so nobody has to guess (concise by default, details on request)."""
+    from datetime import date, timedelta
+    beds = d2["beds"]["surge_needed"]
+    try:
+        tw = date.fromisoformat(target_week) if target_week else None
+    except ValueError:
+        tw = None
+    ref = (f"Forecast for the week of {tw.strftime('%d/%m/%Y')}, based on case reports up to the week of {(tw - timedelta(days=7)).strftime('%d/%m/%Y')}." if tw else "Forecast period unavailable.")
+    rf = A["risk_flag"]
+    flagged_method = d2.get("basis_method") in ("risk_flag", "higher_of (risk_flag)") or method == "risk_flag"
+    rates = {d: v for d, v in A["admission_rate"].items() if d2["diseases"].get(d, {}).get("surge", 0) > 0}
+    if flagged_method and sc.get("flagged"):
+        assumption = (f"Based on the assumption that {rf['care_pct']:g}% of the risk-flagged population may need hospital care "
+                      f"({sc['flagged_cases']:,} people fall ill per week at {LEVEL_PLAIN.get(level, level)}, from a district population of {pop:,}).")
+        assumed = {"label": "Share of risk-flagged population needing hospital care", "value_pct": rf["care_pct"], "ill_per_week_pct": sc.get("incidence_pct")}
+        details = [f"Population considered: {pop:,} (approximate).", f"Share of the population assumed to fall ill each week at {LEVEL_PLAIN.get(level, level)}: {sc.get('incidence_pct')}% → {sc['flagged_cases']:,} people.",
+                   f"Share of those assumed to need a hospital bed: {rf['care_pct']:g}% → about {sc['admissions']:g} admissions per week.", f"Average stay assumed: {rf['blended_los_days']:g} days → {beds:g} extra beds in use at once."]
+    else:
+        names = {"dengue": "dengue", "malaria": "malaria", "chikungunya": "chikungunya", "diarrheal": "diarrhoeal", "heat_illness": "heat-illness"}
+        txt = ", ".join(f"{v * 100:g}% of {names[d]} cases" for d, v in rates.items()) or "a share of cases"
+        assumption = f"Based on the forecast number of cases above the usual seasonal level, assuming {txt} need hospital admission."
+        assumed = {"label": "Share of cases needing admission", "by_disease": {d: round(v * 100, 1) for d, v in rates.items()}}
+        details = [f"Population considered: {pop:,} (approximate).", "Extra cases = forecast cases minus the usual number for this season; the usual number is already in today's bed occupancy.",
+                   "Admission rate assumed: " + (", ".join(f"{v * 100:g}% {names[d]}" for d, v in rates.items()) or "none (no cases above the usual level)") + ".",
+                   "Average stay assumed (days): " + ", ".join(f"{names[d]} {A['los_days'][d]:g}" for d in rates) + "." if rates else "No extra admissions are expected above the usual level."]
+    return {"headline": f"Estimated extra hospital demand: {beds:g} bed{'s' if beds != 1 else ''}", "assumption": assumption, "population": pop, "assumed": assumed, "reference_period": ref,
+            "limitations": ["Reported cases may under-count real illness, so demand could be higher.", "The figure is a planning estimate, not a prediction: the real number could be lower or higher.",
+                            "Patients are assumed to be spread across the district's hospitals in proportion to their beds."] + (["The percentages are planning assumptions, not measured rates."] if flagged_method else []),
+            "details": details, "method": method}
 
 
 def extend(demand: dict, levels: dict[int, str], ready: dict, adjacency: dict, names: dict, pops: dict, A: dict, target_week: str | None) -> tuple[dict, list[dict]]:
@@ -164,11 +242,12 @@ def extend(demand: dict, levels: dict[int, str], ready: dict, adjacency: dict, n
                 else:
                     use = _capacity_view(base["diseases"], r, A, base["beds"]["surge_needed"], max(sc["icu_needed"], base["icu"]["surge_needed"]), target_week, "higher_of (cases)")
         d2 = {**use, "method": method, "scenario": sc, "base_case_forecast": {"beds_surge": base["beds"]["surge_needed"], "icu_surge": base["icu"]["surge_needed"]}}
+        d2["explanation"] = demand_basis(method, pops[did], levels.get(did, "Normal"), {**sc, "flagged": sc.get("flagged"), "incidence_pct": sc.get("incidence_pct")}, {**d2, "basis_method": use.get("basis")}, A, target_week)
         out[did] = d2
         fl = r.get("facilities", [])
         fstate[did] = _facility_state(fl, d2["beds"]["surge_needed"], d2["icu"]["surge_needed"]) if fl else []
 
-    transfers = plan_transfers(fstate, out, adjacency, names, A)
+    transfers, unresolved = plan_transfers_ex(fstate, out, adjacency, names, A)
     R = A["redistribution"]
     for did, fl in fstate.items():
         compact = []
@@ -179,6 +258,7 @@ def extend(demand: dict, levels: dict[int, str], ready: dict, adjacency: dict, n
         out[did]["facilities"] = compact
         # every transfer this district takes part in (as sender, receiver, or — for medicines — either side)
         out[did]["transfers"] = [t for t in transfers if t["from"]["district_id"] == did or t["to"]["district_id"] == did]
+        out[did]["unresolved"] = [u for u in unresolved if u["facility"]["district_id"] == did]
     return out, transfers
 
 

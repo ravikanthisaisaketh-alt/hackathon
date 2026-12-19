@@ -175,6 +175,9 @@ def persist(db: Session, s: PState) -> dict:
                    "briefs": brief_counts, "alerts": alert_counts, "quality": clean.quality, "model_card": s["fsvc"].get()["card"], "resource": {"method": s["assump"]["method"], "assumptions": s["assump"], "transfers": s.get("transfers", [])},
                    "moran_i": next((t.get("moran_i") for t in s["trace"] if t["agent"] == "geospatial_intelligence"), None),
                    "levels": {l: sum(1 for v in rk.values() for r in v.values() if r["level"] == l) for l in LEVELS}}
+    from . import feedback
+    mv = feedback.register_version(db, run, s["fsvc"].get()["card"], clean.as_of_week.date())
+    run.summary = {**run.summary, "model_version": {"id": mv.id, "label": mv.label}}      # which model made these predictions (9.4 #10)
     db.flush()
     return {"counts": run.summary["counts"], "alerts": alert_counts, "briefs": brief_counts}
 
@@ -192,7 +195,7 @@ def _sync_briefs(db: Session, run: PipelineRun, new: list[dict], name: dict) -> 
         if ex is None:
             nb = ActionBrief(district_id=key[0], category=key[1], **fields)
             db.add(nb); db.flush()
-            _event(db, "created", brief_id=nb.id, note="Drafted by the preventive-action agent")
+            _event(db, "created", brief_id=nb.id, note="Drafted by the system from the latest analysis")
             counts["created"] += 1
         elif ex.status == "proposed":
             for k, v in fields.items():

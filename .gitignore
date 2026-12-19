@@ -10,3 +10,4 @@ backend/data/test_full.log
 backend/data/*.log
 backend/.env
 .env
+backend/data/uploads/

@@ -1,11 +1,13 @@
 import { useQuery } from '@tanstack/react-query'
 import { AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, ShieldAlert } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip as RTooltip, XAxis, YAxis } from 'recharts'
 import { BandBadge, FreshnessBadge, ProvenanceBadge } from '@/components/badges'
 import { ErrorNote, Meter, NativeSelect, PageHeader, Stat } from '@/components/bits'
+import { DataAsOfNote, Details, EmptyState } from '@/components/clarity'
 import ResourceForecast from '@/components/ResourceForecast'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -13,6 +15,7 @@ import { api } from '@/lib/api'
 import type { Band, Facility, FacilityDetail, HospitalSummary } from '@/lib/types'
 import { BAND_COLOR, BAND_ORDER, fmt, fmtDate, supplyName } from '@/lib/viz'
 
+const ageLabel = (st: string, d: number | null) => (d == null ? 'No data' : st === 'stale' ? `Outdated: ${d} days old` : st === 'aging' ? `${d} days old` : d === 0 ? 'Updated today' : `${d} days old`)
 const COMP_LABEL = { beds: 'Beds', icu: 'ICU', staff: 'Staffing', supplies: 'Supplies', equipment: 'Equipment' } as const
 const barColor = (v: number | null) => (v == null ? '#9c9c9c' : v >= 75 ? BAND_COLOR.Ready : v >= 50 ? BAND_COLOR.Strained : BAND_COLOR.Overstretched)
 
@@ -65,7 +68,7 @@ function FacilityDialog({ id, onClose }: { id: number | null; onClose: () => voi
           <div className="space-y-5">
             <div className="flex flex-wrap items-center gap-3">
               <div className="text-3xl font-semibold tabular-nums">{fmt(f.readiness.score, 0)}</div><BandBadge band={f.readiness.band} />
-              <FreshnessBadge status={f.freshness} label={f.data_age_days != null ? `${f.data_age_days} d old` : undefined} />
+              <FreshnessBadge status={f.freshness} label={ageLabel(f.freshness, f.data_age_days)} />
               {f.is_simulated && <ProvenanceBadge p="simulated" />}
             </div>
             {f.readiness.flags.length > 0 && (
@@ -123,78 +126,79 @@ function FacilityDialog({ id, onClose }: { id: number | null; onClose: () => voi
 export default function HospitalsPage() {
   const sum = useQuery({ queryKey: ['hosp-summary'], queryFn: () => api.get<HospitalSummary>('/hospitals/summary') })
   const fac = useQuery({ queryKey: ['hosp-list'], queryFn: () => api.get<Facility[]>('/hospitals') })
+  const risk = useQuery({ queryKey: ['risk-overview'], queryFn: () => api.get<{ data_as_of?: import('@/lib/types').DataAsOf }>('/risk/overview') })
+  const [params, setParams] = useSearchParams()
   const [district, setDistrict] = useState<number | null>(null)
   const [type, setType] = useState('')
   const [band, setBand] = useState<Band | ''>('')
-  const [open, setOpen] = useState<number | null>(null)
-  const [showHow, setShowHow] = useState(false)
+  const [text, setText] = useState('')
+  const [open, setOpen] = useState<number | null>(() => (params.get('facility') ? Number(params.get('facility')) : null))
+  useEffect(() => { const f = params.get('facility'); if (f) setOpen(Number(f)) }, [params])
+  const close = () => { setOpen(null); if (params.get('facility')) { params.delete('facility'); setParams(params, { replace: true }) } }
 
-  const list = useMemo(() => (fac.data ?? []).filter((f) => (!district || f.district_id === district) && (!type || f.type === type) && (!band || f.readiness.band === band))
-    .sort((a, b) => (a.readiness.score ?? 999) - (b.readiness.score ?? 999)), [fac.data, district, type, band])
+  const list = useMemo(() => {
+    const t = text.trim().toLowerCase()
+    return (fac.data ?? []).filter((f) => (!district || f.district_id === district) && (!type || f.type === type) && (!band || f.readiness.band === band) && (!t || f.name.toLowerCase().includes(t) || f.district.toLowerCase().includes(t)))
+      .sort((a, b) => (a.readiness.score ?? 999) - (b.readiness.score ?? 999))
+  }, [fac.data, district, type, band, text])
   const s = sum.data?.state
+  const worry = s ? s.bands.Strained + s.bands.Overstretched : null
 
   return (
-    <div>
-      <PageHeader title="Hospital readiness" sub="Beds, ICU, staffing, medicines and equipment across public facilities" right={<ProvenanceBadge p="simulated" />} />
+    <div className="space-y-5">
+      <PageHeader title="Hospital capacity" sub="Are public hospitals ready for what is coming? Beds, ICU, staff, medicines and equipment." right={<div className="flex items-center gap-2"><DataAsOfNote d={risk.data?.data_as_of} /><ProvenanceBadge p="simulated" /></div>} />
       {(sum.error || fac.error) && <ErrorNote error={sum.error ?? fac.error} />}
-      <div className="mb-4 grid grid-cols-2 gap-2 md:grid-cols-5">
-        <Stat label="Facilities" value={s ? fmt(s.facilities) : '—'} />
-        <Stat label="Bed occupancy" value={s ? `${fmt(s.bed_occupancy_pct, 0)}%` : '—'} sub={s ? `${fmt(s.beds_occupied)} of ${fmt(s.beds_total)} beds` : undefined} />
-        <Stat label="ICU occupancy" value={s ? `${fmt(s.icu_occupancy_pct, 0)}%` : '—'} sub={s ? `${fmt(s.icu_occupied)} of ${fmt(s.icu_total)}` : undefined} />
-        {BAND_ORDER.slice(1).map((b) => (
-          <Stat key={b} label={`${b} facilities`} value={s ? s.bands[b] : '—'} sub={b === 'Strained' ? 'score 50–74 or stock-out risk' : 'score below 50'} />))}
+      <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+        <Stat label="Hospitals" value={s ? fmt(s.facilities) : '—'} />
+        <Stat label="Beds in use" value={s ? `${fmt(s.bed_occupancy_pct, 0)}%` : '—'} sub={s ? `${fmt(s.beds_occupied)} of ${fmt(s.beds_total)} beds` : undefined} />
+        <Stat label="ICU beds in use" value={s ? `${fmt(s.icu_occupancy_pct, 0)}%` : '—'} sub={s ? `${fmt(s.icu_occupied)} of ${fmt(s.icu_total)}` : undefined} />
+        <Stat label="Hospitals under strain" value={worry == null ? '—' : worry} sub={s ? `${s.bands.Overstretched} overstretched · ${s.bands.Strained} strained` : undefined} />
       </div>
 
       <ResourceForecast />
 
-      <Card className="mb-4">
-        <CardHeader>
-          <div className="flex items-center justify-between gap-2"><CardTitle>Districts</CardTitle>
-            <button type="button" className="text-xs underline underline-offset-2" onClick={() => setShowHow(!showHow)} aria-expanded={showHow}>{showHow ? 'Hide' : 'How is readiness calculated?'}</button></div>
-          <CardDescription>District score is bed-weighted across facilities; the overstretched count shows a failing hospital the average can hide. Click a row to filter facilities.</CardDescription>
-        </CardHeader>
-        <CardContent>
-          {showHow && sum.data && <ul className="mb-3 list-disc space-y-1 rounded-lg bg-muted/50 py-3 pr-3 pl-7 text-xs">{sum.data.assumptions.map((a) => <li key={a}>{a}</li>)}</ul>}
-          <div className="overflow-x-auto">{sum.data ? <DistrictTable s={sum.data} picked={district} onPick={setDistrict} /> : <Skeleton className="h-64" />}</div>
-        </CardContent>
-      </Card>
-
       <Card>
         <CardHeader>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <CardTitle>Facilities <span className="text-sm font-normal text-muted-foreground">({list.length})</span></CardTitle>
+            <CardTitle>Find a hospital <span className="text-sm font-normal text-muted-foreground">({list.length})</span></CardTitle>
             <div className="flex flex-wrap gap-2">
+              <input type="search" aria-label="Search hospitals" placeholder="Search by name or district" value={text} onChange={(e) => setText(e.target.value)} className="h-8 w-52 rounded-lg border border-input bg-background px-2 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50" />
               <NativeSelect aria-label="District" value={district ?? ''} onChange={(e) => setDistrict(e.target.value ? Number(e.target.value) : null)}>
                 <option value="">All districts</option>{sum.data?.districts.map((d) => <option key={d.district_id} value={d.district_id}>{d.district}</option>)}</NativeSelect>
-              <NativeSelect aria-label="Facility type" value={type} onChange={(e) => setType(e.target.value)}>
-                <option value="">All types</option><option value="TH">Teaching hospital</option><option value="DH">District hospital</option><option value="AH">Area hospital</option><option value="CHC">CHC</option></NativeSelect>
-              <NativeSelect aria-label="Readiness band" value={band} onChange={(e) => setBand(e.target.value as Band | '')}>
-                <option value="">All bands</option>{BAND_ORDER.map((b) => <option key={b} value={b}>{b}</option>)}</NativeSelect>
+              <NativeSelect aria-label="Hospital type" value={type} onChange={(e) => setType(e.target.value)}>
+                <option value="">All types</option><option value="TH">Teaching hospital</option><option value="DH">District hospital</option><option value="AH">Area hospital</option><option value="CHC">Community health centre</option></NativeSelect>
+              <NativeSelect aria-label="Readiness" value={band} onChange={(e) => setBand(e.target.value as Band | '')}>
+                <option value="">Any readiness</option>{BAND_ORDER.map((b) => <option key={b} value={b}>{b}</option>)}</NativeSelect>
             </div>
           </div>
         </CardHeader>
         <CardContent className="overflow-x-auto">
-          {!fac.data ? <Skeleton className="h-64" /> : (
+          {!fac.data ? <Skeleton className="h-64" /> : list.length === 0 ? <EmptyState title="No hospitals match">Try removing a filter or checking the spelling.</EmptyState> : (
             <Table>
-              <TableHeader><TableRow><TableHead>Facility</TableHead><TableHead>District</TableHead><TableHead className="text-right">Beds</TableHead><TableHead className="text-right">ICU</TableHead><TableHead>Readiness</TableHead><TableHead>Issues</TableHead><TableHead>Data</TableHead></TableRow></TableHeader>
+              <TableHeader><TableRow><TableHead>Hospital</TableHead><TableHead>District</TableHead><TableHead className="text-right">Beds in use</TableHead><TableHead className="text-right">ICU in use</TableHead><TableHead>Readiness</TableHead><TableHead>Main issue</TableHead><TableHead>Data</TableHead></TableRow></TableHeader>
               <TableBody>
                 {list.slice(0, 100).map((f) => (
-                  <TableRow key={f.id} className="cursor-pointer" tabIndex={0} onClick={() => setOpen(f.id)} onKeyDown={(e) => { if (e.key === 'Enter') setOpen(f.id) }}>
+                  <TableRow key={f.id} className="cursor-pointer transition-colors" tabIndex={0} onClick={() => setOpen(f.id)} onKeyDown={(e) => { if (e.key === 'Enter') setOpen(f.id) }} aria-label={`Open details for ${f.name}`}>
                     <TableCell><div className="font-medium">{f.name}</div><div className="text-xs text-muted-foreground">{f.type_label}</div></TableCell>
                     <TableCell>{f.district}</TableCell>
-                    <TableCell className="text-right tabular-nums">{f.beds ? `${fmt(f.beds.occupancy_pct, 0)}%` : '—'}<div className="text-xs text-muted-foreground">of {f.beds?.total ?? '—'}</div></TableCell>
-                    <TableCell className="text-right tabular-nums">{f.icu?.occupancy_pct != null ? `${fmt(f.icu.occupancy_pct, 0)}%` : '—'}</TableCell>
-                    <TableCell><div className="flex items-center gap-2"><b className="w-8 tabular-nums">{fmt(f.readiness.score, 0)}</b><BandBadge band={f.readiness.band} /></div></TableCell>
-                    <TableCell className="max-w-72 truncate text-xs text-muted-foreground" title={f.readiness.flags.join(' · ')}>{f.readiness.flags[0] ?? '—'}{f.readiness.flags.length > 1 ? ` (+${f.readiness.flags.length - 1})` : ''}</TableCell>
-                    <TableCell><FreshnessBadge status={f.freshness} label={f.data_age_days != null ? `${f.data_age_days} d` : undefined} /></TableCell>
+                    <TableCell className="text-right tabular-nums">{f.beds ? `${fmt(f.beds.occupancy_pct, 0)}%` : 'No data'}<div className="text-xs text-muted-foreground">of {f.beds?.total ?? '—'}</div></TableCell>
+                    <TableCell className="text-right tabular-nums">{f.icu?.occupancy_pct != null ? `${fmt(f.icu.occupancy_pct, 0)}%` : f.icu ? 'Not reported' : 'No ICU'}</TableCell>
+                    <TableCell><BandBadge band={f.readiness.band} /></TableCell>
+                    <TableCell className="max-w-72 truncate text-xs text-muted-foreground" title={f.readiness.flags.join(' · ')}>{f.readiness.flags[0] ?? '—'}{f.readiness.flags.length > 1 ? ` (+${f.readiness.flags.length - 1} more)` : ''}</TableCell>
+                    <TableCell><FreshnessBadge status={f.freshness} label={ageLabel(f.freshness, f.data_age_days)} /></TableCell>
                   </TableRow>))}
               </TableBody>
             </Table>)}
-          {list.length > 100 && <p className="mt-2 text-xs text-muted-foreground">Showing the 100 lowest-readiness facilities of {list.length}; narrow with the filters.</p>}
-          {fac.data && list.length === 0 && <p className="py-6 text-center text-sm text-muted-foreground">No facilities match these filters.</p>}
+          {list.length > 100 && <p className="mt-2 text-xs text-muted-foreground">Showing the 100 hospitals with the lowest readiness of {list.length}. Narrow the list with the search or filters.</p>}
         </CardContent>
       </Card>
-      <FacilityDialog id={open} onClose={() => setOpen(null)} />
+
+      <Details title="Compare districts">
+        <p className="mb-2 text-xs text-muted-foreground">The district figure is weighted by bed numbers. The “overstretched” count shows a failing hospital that an average can hide. Click a row to filter the hospital list above.</p>
+        <div className="overflow-x-auto">{sum.data ? <DistrictTable s={sum.data} picked={district} onPick={setDistrict} /> : <Skeleton className="h-64" />}</div>
+        {sum.data && <Details className="mt-3" title={<span className="text-xs">How readiness is calculated</span>}><ul className="list-disc space-y-1 pl-5 text-xs">{sum.data.assumptions.map((a) => <li key={a}>{a}</li>)}</ul></Details>}
+      </Details>
+      <FacilityDialog id={open} onClose={close} />
     </div>
   )
 }

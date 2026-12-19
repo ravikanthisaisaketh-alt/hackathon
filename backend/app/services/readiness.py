@@ -97,8 +97,10 @@ def score_facility(status: StatusIn | None, supplies: list[tuple[str, float, flo
         if free <= BED_FREE_FRACTION[0] + 0.05:
             flags.append(f"General beds {round((1 - free) * 100)}% occupied")
     # ICU
-    if status.icu_beds_total:
-        free = 1 - (status.icu_beds_occupied or 0) / status.icu_beds_total
+    if status.icu_beds_total and status.icu_beds_occupied is None:
+        flags.append("ICU occupancy not reported")          # unknown is not "empty": the ICU part of the score is left out, not set to 100% free
+    elif status.icu_beds_total:
+        free = 1 - status.icu_beds_occupied / status.icu_beds_total
         comps["icu"] = ramp(free, *ICU_FREE_FRACTION)
         detail["icu_occupancy"] = round(1 - free, 3)
         if free <= ICU_FREE_FRACTION[0] + 0.05:
@@ -107,10 +109,12 @@ def score_facility(status: StatusIn | None, supplies: list[tuple[str, float, flo
         flags.append("No ICU beds")
     # staff
     parts = []
-    if status.doctors_sanctioned:
-        parts.append((DOCTOR_WEIGHT_IN_STAFF, (status.doctors_present or 0) / status.doctors_sanctioned))
-    if status.nurses_sanctioned:
-        parts.append((1 - DOCTOR_WEIGHT_IN_STAFF, (status.nurses_present or 0) / status.nurses_sanctioned))
+    if status.doctors_sanctioned and status.doctors_present is not None:
+        parts.append((DOCTOR_WEIGHT_IN_STAFF, status.doctors_present / status.doctors_sanctioned))
+    if status.nurses_sanctioned and status.nurses_present is not None:
+        parts.append((1 - DOCTOR_WEIGHT_IN_STAFF, status.nurses_present / status.nurses_sanctioned))
+    if (status.doctors_sanctioned and status.doctors_present is None) or (status.nurses_sanctioned and status.nurses_present is None):
+        flags.append("Staff attendance not fully reported")
     if parts:
         w = sum(p[0] for p in parts)
         frac = sum(p[0] * p[1] for p in parts) / w
@@ -134,8 +138,8 @@ def score_facility(status: StatusIn | None, supplies: list[tuple[str, float, flo
         flags.append("No supply report on file")
     # equipment
     eq = []
-    if status.ventilators_total:
-        eq.append(ramp(1 - (status.ventilators_in_use or 0) / status.ventilators_total, *VENT_FREE_FRACTION))
+    if status.ventilators_total and status.ventilators_in_use is not None:
+        eq.append(ramp(1 - status.ventilators_in_use / status.ventilators_total, *VENT_FREE_FRACTION))
     if status.oxygen_cylinders_available is not None and status.general_beds_total > 0:
         eq.append(ramp(status.oxygen_cylinders_available / (status.general_beds_total * OXYGEN_CYLINDERS_PER_BED), 0.0, 1.0))
     if eq:

@@ -109,7 +109,7 @@ def generate(clean: CleanData, risk: dict, demand: dict, weather: dict, spatial:
             if dm.get("staff", {}).get("extra_nurses_needed", 0) >= 5:
                 items.append(_a(len(items) + 1, f"Plan ~{dm['staff']['extra_nurses_needed']} additional nurse-shifts and ~{dm['staff']['extra_doctors_needed']} doctor-shifts (vacant posts now: {dm['staff']['vacant_nurses']} nurses, {dm['staff']['vacant_doctors']} doctors).", "DCHS", 3, "Surge beds need staffing.", "demand"))
             if spread_targets.get((did, cat)):
-                items.append(_a(len(items) + 1, f"Alert neighbouring districts ({', '.join(sorted(set(spread_targets[(did, cat)])))}) to start preparedness — predicted spread over 1–2 weeks.", "DMHO → neighbouring DMHOs", 2, "Geospatial agent predicts spread.", "spread"))
+                items.append(_a(len(items) + 1, f"Alert neighbouring districts ({', '.join(sorted(set(spread_targets[(did, cat)])))}) to start preparedness — predicted spread over 1–2 weeks.", "DMHO → neighbouring DMHOs", 2, "The analysis expects cases to spread to neighbouring districts.", "spread"))
             ld = r["lead_disease"]
             d = r["detail"]["diseases"][ld]
             proj = r["detail"]["projection"]

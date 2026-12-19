@@ -30,7 +30,7 @@ export interface DistrictProps {
   cases_last: Record<string, number | null>; cases_prev: Record<string, number | null>; report_complete: boolean
   readiness_score: number | null; readiness_band: Band | null; bed_occupancy_pct: number | null; icu_occupancy_pct: number | null
   facilities: number; low_stock_items: string[]
-  risk: (Record<Category, MapRisk> & { overall: { level: Level; score: number; level_7d: Level; score_7d: number; advisory: boolean } }) | null
+  risk: (Record<Category, MapRisk> & { overall: { level: Level; score: number; level_7d: Level; score_7d: number; advisory: boolean; category?: Category; category_7d?: Category; data_status?: 'ok' | 'insufficient'; insufficient_categories?: Category[] } }) | null
 }
 export interface MapData {
   type: 'FeatureCollection'; latest_week: string | null; run: Meta['latest_run']
@@ -92,16 +92,18 @@ export interface DiseaseEvidence { growth: number; level_ratio: number; recent: 
 export interface Projection { cases_next: number; cases_lo: number; cases_hi: number; rate_next: number; last_rate: number; interval: string; drivers: Record<string, number>; target_week: string }
 export interface CatRisk {
   category: Category; score: number; level: Level; score_7d: number; level_7d: Level; evidence: number; weather: number; data_confidence: number
-  weather_advisory: boolean; lead_disease: string; factors: Factor[]; diseases: Record<string, DiseaseEvidence>; projection: Projection | null
+  weather_advisory: boolean; data_status?: 'ok' | 'limited' | 'insufficient'; data_note?: string | null; lead_disease: string; factors: Factor[]; diseases: Record<string, DiseaseEvidence>; projection: Projection | null
   spread: { from: string; pressure: number; km: number }[]; weather_range: [number, number] | null; weather_model: WeatherModel | null
 }
-export interface RankRow { district_id: number; district: string; level: Level; score: number; category: Category; level_7d: Level; score_7d: number; category_7d: Category; advisory: boolean }
-export interface AlertCard { id: number; district_id: number; district: string; category: Category; level: Level; status: string; escalated: boolean; headline: string; score: number | null; score_7d: number | null; top_factors: string[]; brief_id: number | null }
+export interface RankRow { data_status?: 'ok' | 'insufficient'; district_id: number; district: string; level: Level; score: number; category: Category; level_7d: Level; score_7d: number; category_7d: Category; advisory: boolean }
+/** Validated community reports about the same district and disease category (environmental corroboration, never case evidence). */
+export interface CommunityContext { sites: number; reports: number; largest_cluster: number; reinforces: boolean; inspection_recommended: boolean; text: string | null }
+export interface AlertCard { id: number; district_id: number; district: string; category: Category; level: Level; status: string; escalated: boolean; headline: string; score: number | null; score_7d: number | null; top_factors: string[]; brief_id: number | null; community?: CommunityContext | null }
 export interface RiskOverview {
-  run: Meta['latest_run']; ranking: RankRow[]; alerts: AlertCard[]; counts: Record<Level, number>; counts_7d: Record<Level, number>; advisories: string[]
+  data_as_of?: DataAsOf; run: Meta['latest_run']; ranking: RankRow[]; alerts: AlertCard[]; counts: Record<Level, number>; counts_7d: Record<Level, number>; advisories: string[]
   moran_i: Record<string, number | null> | null
 }
-export interface MapRisk { score: number; level: Level; score_7d: number; level_7d: Level; weather_advisory: boolean; lead_disease: string; data_confidence: number }
+export interface MapRisk { data_status?: 'ok' | 'limited' | 'insufficient'; data_note?: string | null; score: number; level: Level; score_7d: number; level_7d: Level; weather_advisory: boolean; lead_disease: string; data_confidence: number }
 export interface Anomaly { disease: string; disease_name: string; week_start: string; kind: string; z: number | null; observed: number | null; expected: number | null; confidence: number; explanation: string }
 export interface Demand {
   gap_level: 'none' | 'watch' | 'shortfall'
@@ -123,7 +125,8 @@ export interface WeatherAnalysis {
 }
 export interface DistrictRisk {
   run: Meta['latest_run']; district: { id: number; name: string; region: string; population: number; density: number }
-  overall: { level: Level; score: number; level_7d: Level; score_7d: number; advisory: boolean } | null; rank: number | null
+  overall: { level: Level; score: number; level_7d: Level; score_7d: number; advisory: boolean; data_status?: 'ok' | 'insufficient' } | null; rank: number | null
+  data_as_of?: DataAsOf
   categories: Record<Category, CatRisk>; anomalies: Anomaly[]
   spatial: { kind: string; category: Category | null; from: string | null; to: string | null; strength: number; detail: Record<string, unknown> }[]
   demand: Demand | null; weather: WeatherAnalysis | null
@@ -141,11 +144,12 @@ export interface Brief {
   decided_by: string | null; decided_at: string | null; decision_note: string | null; executed_by: string | null; executed_at: string | null; events?: BriefEvent[]
 }
 export interface AlertFull {
+  community?: CommunityContext | null
   id: number; district_id: number; district: string; category: Category; category_label: string; level: Level
   status: 'under_review' | 'open' | 'acknowledged' | 'assigned' | 'resolved' | 'dismissed'; escalated: boolean; escalate_at: string | null
   assigned_to: string | null; assigned_to_id: number | null; brief_id: number | null; headline: string; crosscheck: Crosscheck; opened_at: string; resolved_at: string | null; events?: BriefEvent[]
 }
-export interface EvidenceBar { label: string; value: number; value2?: number; level?: Level; note?: string }
+export interface EvidenceBar { label: string; value: number; value2?: number; level?: Level; status?: 'ok' | 'limited' | 'insufficient'; note?: string }
 export interface Evidence {
   id: string; title: string; kind: 'bar' | 'stacked' | 'table'; unit?: string; data?: EvidenceBar[]; columns?: string[]; rows?: (string | number)[][]; source: string; link: string
 }
@@ -153,6 +157,7 @@ export interface Confidence { level: 'High' | 'Medium' | 'Low'; score: number; r
 export interface AskResult {
   answer: string; mode: 'claude' | 'offline'; model?: string; notice?: string; sources?: string[]; as_of?: string | null
   interpreted?: string; confidence?: Confidence; references?: { label: string; link: string; evidence: string }[]; evidence?: Evidence[]; followups?: string[]
+  data_as_of?: DataAsOf; insufficient?: boolean; data_gaps?: string[]; basis?: { id: string; title: string; kind: string; note: string }[]
 }
 export interface ReportRow { id: number; kind: 'daily' | 'weekly'; title: string; period: string; created_at: string; headline: string }
 export interface Accuracy {
@@ -190,7 +195,7 @@ export interface DemandAssumptions {
 export interface FacRef { id: number; name: string; type: string; district_id: number; district: string }
 export interface Transfer {
   id: string; kind: 'beds' | 'icu' | 'medicine'; item: string | null; item_name: string | null; from: FacRef; to: FacRef; quantity: number; unit: string
-  distance_km: number; cross_district: boolean; reason: string; from_pct?: number; to_pct_before?: number; to_pct_after?: number; to_cover_days?: number; from_cover_days?: number
+  distance_km: number; cross_district: boolean; reason: string; location_check?: string; from_pct?: number; to_pct_before?: number; to_pct_after?: number; to_cover_days?: number; from_cover_days?: number
 }
 export interface FacilityProjection { id: number; name: string; type: string; beds_total: number; occupied: number; now_pct: number; projected: number; projected_pct: number; status: 'overloaded' | 'ok' | 'spare' }
 export interface DemandDistrict {
@@ -198,9 +203,16 @@ export interface DemandDistrict {
   beds: Demand['beds']; icu: Demand['icu']; staff: Demand['staff']; medicines: Demand['medicines']
   scenario: { level: string; flagged: boolean; flagged_cases: number; admissions: number; beds_needed: number; icu_needed: number; incidence_pct?: number; care_pct?: number } | null
   base_case_forecast: { beds_surge: number; icu_surge: number } | null; facilities: FacilityProjection[]
+  explanation?: DemandExplanation | null; unresolved?: Unresolved[]
 }
+export interface Unresolved { kind: 'beds' | 'icu' | 'medicine'; item_name?: string; facility: FacRef; excess: number; occupancy_pct?: number; reason: string }
 export interface DemandOverview {
   run?: Meta['latest_run']; whatif?: boolean; method?: string; assumptions: string[]; assumptions_used: DemandAssumptions | null; target_week: string | null
-  transfers: Transfer[]; districts: DemandDistrict[]
+  transfers: Transfer[]; districts: DemandDistrict[]; unresolved_total?: number; data_as_of?: DataAsOf
 }
 export interface AssumptionsInfo { saved: DemandAssumptions; defaults: DemandAssumptions; bounds: Record<string, [number, number]>; methods: string[]; note: string }
+
+/** The real timestamp of the data behind an answer or a forecast (never the time it was generated). */
+export interface DataAsOf { available: boolean; label: string; as_of: string | null; note?: string | null; stale?: string[]; sources: { key: string; label: string; when: string; kind: 'timestamp' | 'date' }[] }
+/** Plain-language statement of what a hospital-demand estimate assumes. */
+export interface DemandExplanation { headline: string; assumption: string; population: number; assumed: Record<string, unknown>; reference_period: string; limitations: string[]; details: string[]; method: string }

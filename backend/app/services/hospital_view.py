@@ -70,7 +70,7 @@ def facility_views(db: Session, district_id: int | None = None) -> list[dict]:
             "beds": {"total": s.general_beds_total, "occupied": s.general_beds_occupied,
                      "occupancy_pct": _pct(s.general_beds_occupied, s.general_beds_total)} if s else None,
             "icu": {"total": s.icu_beds_total, "occupied": s.icu_beds_occupied,
-                    "occupancy_pct": _pct(s.icu_beds_occupied or 0, s.icu_beds_total)} if s and s.icu_beds_total is not None else None,
+                    "occupancy_pct": _pct(s.icu_beds_occupied, s.icu_beds_total) if s.icu_beds_occupied is not None else None} if s and s.icu_beds_total is not None else None,
             "ventilators": {"total": s.ventilators_total, "in_use": s.ventilators_in_use} if s and s.ventilators_total is not None else None,
             "readiness": r,
         })
@@ -102,7 +102,7 @@ def facility_detail(db: Session, facility_id: int) -> dict | None:
     base["history"] = [{
         "as_of": h.as_of.isoformat(),
         "bed_occupancy_pct": _pct(h.general_beds_occupied, h.general_beds_total),
-        "icu_occupancy_pct": _pct(h.icu_beds_occupied or 0, h.icu_beds_total) if h.icu_beds_total else None,
+        "icu_occupancy_pct": _pct(h.icu_beds_occupied, h.icu_beds_total) if h.icu_beds_total and h.icu_beds_occupied is not None else None,
     } for h in hist]
     return base
 
@@ -120,8 +120,9 @@ def district_rollup(db: Session) -> list[dict]:
         scored = [f for f in fs if f["readiness"]["score"] is not None]
         beds_t = sum(f["beds"]["total"] for f in fs if f["beds"])
         beds_o = sum(f["beds"]["occupied"] for f in fs if f["beds"])
-        icu_t = sum(f["icu"]["total"] or 0 for f in fs if f["icu"])
-        icu_o = sum(f["icu"]["occupied"] or 0 for f in fs if f["icu"])
+        icu_known = [f for f in fs if f["icu"] and f["icu"]["occupied"] is not None]          # facilities with unreported ICU occupancy are left out, not counted as empty
+        icu_t = sum(f["icu"]["total"] or 0 for f in icu_known)
+        icu_o = sum(f["icu"]["occupied"] for f in icu_known)
         w = sum(f["beds"]["total"] for f in scored if f["beds"]) or 0
         score = round(sum(f["readiness"]["score"] * f["beds"]["total"] for f in scored if f["beds"]) / w, 1) if w else None
         worst = min((f["readiness"]["score"] for f in scored), default=None)

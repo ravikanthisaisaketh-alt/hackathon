@@ -341,3 +341,90 @@ class Report(Base):
     title: Mapped[str] = mapped_column(String(200))
     content: Mapped[dict] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class ModelVersion(Base):
+    """Simple model version history (9.4 #10). A new version is registered when the risk method, thresholds, features or
+    training settings change; each pipeline run of the same configuration just updates the latest version's usage."""
+    __tablename__ = "model_versions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    label: Mapped[str] = mapped_column(String(16), unique=True)          # v1, v2, ...
+    fingerprint: Mapped[str] = mapped_column(String(40), index=True)
+    config: Mapped[dict] = mapped_column(JSON)                           # risk + detection settings, features, XGBoost params, code version
+    changes: Mapped[list] = mapped_column(JSON, default=list)            # human-readable diff from the previous version
+    model_card: Mapped[dict] = mapped_column(JSON, default=dict)         # holdout metrics at the latest training
+    first_run_id: Mapped[int | None] = mapped_column(ForeignKey("pipeline_runs.id"))
+    last_run_id: Mapped[int | None] = mapped_column(ForeignKey("pipeline_runs.id"))
+    runs: Mapped[int] = mapped_column(Integer, default=1)
+    trained_through: Mapped[date | None] = mapped_column(Date)           # latest surveillance week the model was trained on
+    notes: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class CommunityReport(Base):
+    """Citizen / field-worker report of an ENVIRONMENTAL hazard (stagnant water, mosquito breeding, heat concern) — 9.4 #11.
+    Deliberately holds no personal or health data: no name, phone, e-mail or patient information. `reporter_hash` is a one-way keyed hash
+    used only to stop one person counting as several independent confirmations."""
+    __tablename__ = "community_reports"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ref: Mapped[str] = mapped_column(String(16), unique=True)            # what the reporter is given; also their only way to check status
+    type: Mapped[str] = mapped_column(String(24))                        # stagnant_water | mosquito_breeding | heat_concern
+    district_id: Mapped[int] = mapped_column(ForeignKey("districts.id"), index=True)
+    area: Mapped[str | None] = mapped_column(String(120))
+    lat: Mapped[float | None] = mapped_column(Float)
+    lon: Mapped[float | None] = mapped_column(Float)
+    location_basis: Mapped[str] = mapped_column(String(8))               # gps | manual
+    accuracy_m: Mapped[float | None] = mapped_column(Float)
+    description: Mapped[str | None] = mapped_column(String(300))
+    photo: Mapped[str | None] = mapped_column(String(80))                # file name under the upload dir (EXIF stripped, re-encoded)
+    status: Mapped[str] = mapped_column(String(12), default="pending")   # pending | validated | assigned | resolved | dismissed | duplicate
+    source: Mapped[str] = mapped_column(String(12), default="citizen")   # citizen | staff
+    score: Mapped[int] = mapped_column(Integer, default=0)               # validation evidence points
+    duplicate_of: Mapped[int | None] = mapped_column(ForeignKey("community_reports.id"))
+    reporters: Mapped[list] = mapped_column(JSON, default=list)          # distinct reporter hashes confirming this site (canonical reports only)
+    confirmations: Mapped[int] = mapped_column(Integer, default=0)       # number of OTHER distinct reporters who confirmed it
+    reporter_hash: Mapped[str | None] = mapped_column(String(24))
+    assigned_to: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    events: Mapped[list] = mapped_column(JSON, default=list)             # audit trail: [{at, by, action, note}]
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    validated_at: Mapped[datetime | None] = mapped_column(DateTime)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class FieldArea(Base):
+    """A reporting unit for field surveillance (ward / village cluster). Simulated labels until the department supplies its real list."""
+    __tablename__ = "field_areas"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    district_id: Mapped[int] = mapped_column(ForeignKey("districts.id"), index=True)
+    code: Mapped[str] = mapped_column(String(16), unique=True)
+    name: Mapped[str] = mapped_column(String(80))
+    kinds: Mapped[list] = mapped_column(JSON, default=lambda: ["larval", "water"])   # inspection kinds expected every cycle
+    cadence_days: Mapped[int] = mapped_column(Integer, default=7)
+    is_simulated: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class FieldSurvey(Base):
+    """One inspection record entered by a field worker, possibly while offline. Aggregated environmental counts only — no household names, no patient data.
+    `client_id` is generated on the device and makes re-sending safe (idempotent)."""
+    __tablename__ = "field_surveys"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    client_id: Mapped[str] = mapped_column(String(64), unique=True)
+    device_id: Mapped[str] = mapped_column(String(64))
+    area_id: Mapped[int] = mapped_column(ForeignKey("field_areas.id"), index=True)
+    district_id: Mapped[int] = mapped_column(ForeignKey("districts.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(12))                         # larval | water | heat
+    visit_date: Mapped[date] = mapped_column(Date)
+    checked: Mapped[int] = mapped_column(Integer)                         # containers / water sources / cooling points inspected
+    flagged: Mapped[int] = mapped_column(Integer)                         # of which positive for larvae / unsafe / lacking water or shade
+    households: Mapped[int | None] = mapped_column(Integer)
+    notes: Mapped[str | None] = mapped_column(String(200))
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    status: Mapped[str] = mapped_column(String(12), default="accepted")   # accepted | conflict | superseded
+    conflict_with: Mapped[list] = mapped_column(JSON, default=list)       # ids of the records this one disagrees with
+    source: Mapped[str] = mapped_column(String(12), default="field_app")  # field_app | simulated
+    client_created_at: Mapped[datetime | None] = mapped_column(DateTime)  # when it was entered on the device (UTC)
+    received_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+    __table_args__ = (Index("ix_field_survey_slot", "area_id", "kind", "visit_date"),)

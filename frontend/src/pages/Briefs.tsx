@@ -3,7 +3,8 @@ import { Check, CheckCircle2, CircleHelp, ClipboardCheck, Lock, Pencil, Plus, Sh
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { RiskBadge } from '@/components/badges'
-import { ErrorNote, NativeSelect, PageHeader } from '@/components/bits'
+import { CommunityNote, ErrorNote, NativeSelect, PageHeader } from '@/components/bits'
+import { DataAsOfNote, Details, EmptyState } from '@/components/clarity'
 import ScenarioBanner from '@/components/ScenarioBanner'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -14,26 +15,28 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { api } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import type { AlertFull, Brief, BriefEvent, BriefItem, Crosscheck } from '@/lib/types'
-import { LEVEL_COLOR, fmtDateTime } from '@/lib/viz'
+import { fmtDateTime } from '@/lib/viz'
+import { STATUS_COLOR, levelLabel, plainLevels } from '@/lib/labels'
 
-const STATUS_LABEL: Record<string, string> = { proposed: 'Awaiting approval', approved: 'Approved', modified: 'Approved with changes', rejected: 'Rejected', executed: 'Executed', superseded: 'Superseded',
-  under_review: 'Held for review', open: 'Open', acknowledged: 'Acknowledged', assigned: 'Assigned', resolved: 'Resolved', dismissed: 'Dismissed' }
+const STATUS_LABEL: Record<string, string> = { proposed: 'Waiting for your decision', approved: 'Approved', modified: 'Approved with changes', rejected: 'Rejected', executed: 'Carried out', superseded: 'Replaced by a newer plan',
+  under_review: 'Being double-checked', open: 'Open', acknowledged: 'Acknowledged', assigned: 'Assigned', resolved: 'Resolved', dismissed: 'Dismissed' }
 function StatusChip({ s, escalated }: { s: string; escalated?: boolean }) {
   return <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border px-1.5 py-0.5 text-[11px] font-medium">{s === 'executed' || s === 'resolved' ? <CheckCircle2 className="size-3" /> : s === 'proposed' || s === 'under_review' ? <CircleHelp className="size-3" /> : null}{STATUS_LABEL[s] ?? s}{escalated ? ' · ESCALATED' : ''}</span>
 }
 const VOTE_ICON = { agree: <Check className="size-3.5" />, disagree: <X className="size-3.5" />, abstain: <CircleHelp className="size-3.5" /> }
-const AGENT_LABEL: Record<string, string> = { data_quality_verifier: 'Data-quality verifier', corroboration_verifier: 'Corroboration verifier', challenger: 'Challenger (devil’s advocate)' }
+const AGENT_LABEL: Record<string, string> = { data_quality_verifier: 'Data-quality check', corroboration_verifier: 'Is it backed up by other evidence?', challenger: 'Second opinion (tries to find a flaw)' }
+const VOTE_LABEL = { agree: 'Agrees', disagree: 'Disagrees', abstain: 'Cannot judge' }
 
 function CrosscheckTrace({ c }: { c: Crosscheck }) {
   return (
     <div className="space-y-1.5">
-      <div className="flex items-center gap-2 text-sm"><ShieldCheck className="size-4" /><b>Cross-check: {c.consensus}</b><span className="text-xs text-muted-foreground">{c.agrees}/3 verifiers agree{c.veto ? ' · data-quality veto' : ''}</span></div>
+      <div className="flex items-center gap-2 text-sm"><ShieldCheck className="size-4" aria-hidden /><b>Double-check: {plainLevels(c.consensus)}</b><span className="text-xs text-muted-foreground">{c.agrees} of 3 checks agree{c.veto ? ' · stopped by the data-quality check' : ''}</span></div>
       {c.votes.map((v) => (
         <div key={v.agent} className="rounded-md border p-2 text-xs">
-          <div className="flex items-center gap-1.5 font-medium">{VOTE_ICON[v.vote]}{AGENT_LABEL[v.agent] ?? v.agent}<span className="rounded bg-muted px-1.5 uppercase">{v.vote}</span><span className="font-normal text-muted-foreground">confidence {Math.round(v.confidence * 100)}%</span></div>
-          <div className="mt-0.5 text-muted-foreground">{v.reasoning}</div>
+          <div className="flex items-center gap-1.5 font-medium">{VOTE_ICON[v.vote]}{AGENT_LABEL[v.agent] ?? v.agent}<span className="rounded bg-muted px-1.5">{VOTE_LABEL[v.vote]}</span><span className="font-normal text-muted-foreground">how sure: {Math.round(v.confidence * 100)}%</span></div>
+          <div className="mt-0.5 text-muted-foreground">{plainLevels(v.reasoning)}</div>
         </div>))}
-      <div className="text-xs text-muted-foreground">Capacity check: {c.capacity.note}</div>
+      <div className="text-xs text-muted-foreground">Hospital capacity: {plainLevels(c.capacity.note)}</div>
     </div>
   )
 }
@@ -42,7 +45,7 @@ function History({ events }: { events?: BriefEvent[] }) {
   if (!events?.length) return null
   return (
     <div><h4 className="mb-1 text-sm font-medium">History</h4>
-      <ol className="space-y-1 border-l pl-3 text-xs">{events.map((e, i) => <li key={i}><b>{e.event.replace('_', ' ')}</b> · {e.by} · {fmtDateTime(e.at)}{e.note ? <span className="text-muted-foreground"> — {e.note}</span> : null}</li>)}</ol></div>
+      <ol className="space-y-1 border-l pl-3 text-xs">{events.map((e, i) => <li key={i}><b>{e.event.replace('_', ' ')}</b> · {e.by} · {fmtDateTime(e.at)}{e.note ? <span className="text-muted-foreground"> — {plainLevels(e.note)}</span> : null}</li>)}</ol></div>
   )
 }
 
@@ -73,20 +76,24 @@ function BriefDetail({ id }: { id: number }) {
     <Card>
       <CardHeader>
         <div className="flex flex-wrap items-start justify-between gap-2">
-          <div><CardTitle className="text-base">{b.title}</CardTitle><CardDescription>P{b.priority} · <Link className="underline" to={`/districts/${b.district_id}`}>{b.district}</Link> · {b.category_label}</CardDescription></div>
+          <div><CardTitle className="text-base">{b.title}</CardTitle><CardDescription>Priority {b.priority} · <Link className="underline" to={`/districts/${b.district_id}`}>{b.district}</Link> · {b.category_label}</CardDescription></div>
           <div className="flex items-center gap-2"><RiskBadge level={b.level} /><StatusChip s={b.status} /></div>
         </div>
       </CardHeader>
       <CardContent className="space-y-4">
-        <p className="text-sm">{b.summary}</p>
+        <p className="text-sm">{plainLevels(b.summary)}</p>
+        <DataAsOfNote d={(b as Brief & { data_as_of?: import('@/lib/types').DataAsOf }).data_as_of} />
         {b.rationale.weather_advisory && <p className="rounded-md border border-dashed p-2 text-xs">Weather advisory only — hazardous weather without case growth. Preparedness steps, not outbreak response.</p>}
 
-        <div>
-          <h4 className="mb-1 text-sm font-medium">Why — contributing factors</h4>
-          <ul className="space-y-1 text-xs">{b.rationale.factors.map((f, i) => <li key={i} className="flex justify-between gap-3"><span className="text-muted-foreground">{f.label}</span><b className="tabular-nums">{f.points >= 0 ? '+' : ''}{f.points}</b></li>)}</ul>
+        <div className="space-y-2">
+          <Details title={<span className="text-sm">Why this plan was suggested</span>} defaultOpen>
+            <ul className="space-y-1 text-sm">{b.rationale.factors.filter((f) => f.group === 'case_evidence').slice(0, 2).map((f, i) => <li key={i} className="text-muted-foreground">{plainLevels(f.label)}</li>)}</ul>
+            <Details className="mt-2" title={<span className="text-xs">View all contributing factors</span>}>
+              <ul className="space-y-1 text-xs">{b.rationale.factors.map((f, i) => <li key={i} className="flex justify-between gap-3"><span className="text-muted-foreground">{plainLevels(f.label).replace('ML projection', 'Forecast')}</span><b className="tabular-nums">{f.points >= 0 ? '+' : ''}{f.points}</b></li>)}</ul>
+            </Details>
+          </Details>
+          {b.rationale.crosscheck && <Details title={<span className="text-sm">How this was double-checked</span>}><CrosscheckTrace c={b.rationale.crosscheck} /></Details>}
         </div>
-
-        {b.rationale.crosscheck && <CrosscheckTrace c={b.rationale.crosscheck} />}
 
         <div>
           <h4 className="mb-1 text-sm font-medium">Recommended actions ({b.items.length})</h4>
@@ -94,7 +101,7 @@ function BriefDetail({ id }: { id: number }) {
             <TableHeader><TableRow><TableHead className="w-8">#</TableHead><TableHead>Action</TableHead><TableHead>Owner</TableHead><TableHead className="text-right">Within</TableHead></TableRow></TableHeader>
             <TableBody>{b.items.map((i, n) => (
               <TableRow key={i.id}><TableCell className="tabular-nums">{n + 1}</TableCell>
-                <TableCell className="whitespace-normal"><div>{i.text}</div><div className="text-xs text-muted-foreground">Why: {i.why}{i.source !== 'playbook' ? ` · from ${i.source}` : ''}</div></TableCell>
+                <TableCell className="whitespace-normal"><div>{i.text}</div><div className="text-xs text-muted-foreground">Why: {plainLevels(i.why)}{i.source !== 'playbook' ? ` · from ${i.source === 'spread' ? 'spread analysis' : i.source}` : ''}</div></TableCell>
                 <TableCell className="whitespace-normal text-xs">{i.owner}</TableCell><TableCell className="text-right tabular-nums">{i.due_days} d</TableCell></TableRow>))}</TableBody>
           </Table>
         </div>
@@ -102,7 +109,7 @@ function BriefDetail({ id }: { id: number }) {
         {/* ---- human decision ---- */}
         <div className="rounded-lg border bg-muted/30 p-3">
           {!can('dmho', 'admin') ? (
-            <p className="flex items-center gap-2 text-sm text-muted-foreground"><Lock className="size-4" />Read-only for your role. Only a DMHO or administrator can approve, modify, reject or execute.</p>
+            <p className="flex items-center gap-2 text-sm text-muted-foreground"><Lock className="size-4" />Read-only for your role. Only a DMHO or administrator can approve, change, reject or mark plans as carried out.</p>
           ) : (
             <div className="space-y-2">
               <div className="flex flex-wrap items-center gap-2">
@@ -110,12 +117,12 @@ function BriefDetail({ id }: { id: number }) {
                 <Button variant="outline" disabled={!open || decide.isPending} onClick={() => { setNote(''); setItems(b.items.map((i) => ({ ...i }))); setDlg('modify') }}><Pencil data-icon="inline-start" />Modify</Button>
                 <Button variant="destructive" disabled={!open || decide.isPending} onClick={() => { setNote(''); setDlg('reject') }}><X data-icon="inline-start" />Reject</Button>
                 <span className="mx-1 h-6 w-px bg-border" />
-                <Button variant="secondary" disabled={!canExec || exec.isPending} onClick={() => exec.mutate()} title={canExec ? 'Record that the approved actions were carried out' : 'Requires approval first'}>
-                  {canExec ? <ClipboardCheck data-icon="inline-start" /> : <Lock data-icon="inline-start" />}Mark as executed</Button>
+                <Button variant="secondary" disabled={!canExec || exec.isPending} onClick={() => exec.mutate()} title={canExec ? 'Record that the approved actions were carried out' : 'Needs approval first'}>
+                  {canExec ? <ClipboardCheck data-icon="inline-start" /> : <Lock data-icon="inline-start" />}Mark as carried out</Button>
               </div>
-              <p className="text-xs text-muted-foreground">{b.status === 'proposed' ? 'This is an AI-drafted plan. Nothing can be marked executed until an officer approves (or modifies) it.' :
-                b.status === 'executed' ? `Executed by ${b.executed_by} on ${fmtDateTime(b.executed_at)}.` :
-                  canExec ? `${STATUS_LABEL[b.status]} by ${b.decided_by}. You can now mark it as executed once the actions are carried out.` :
+              <p className="text-xs text-muted-foreground">{b.status === 'proposed' ? 'This plan was drafted by the system. Nothing can be marked as carried out until an officer approves it.' :
+                b.status === 'executed' ? `Carried out by ${b.executed_by} on ${fmtDateTime(b.executed_at)}.` :
+                  canExec ? `${STATUS_LABEL[b.status]} by ${b.decided_by}. Mark it as carried out once the actions are done.` :
                     `${STATUS_LABEL[b.status]}${b.decided_by ? ` by ${b.decided_by}` : ''}${b.decision_note ? `: ${b.decision_note}` : ''}.`}</p>
               {err && <div role="alert" className="text-sm text-destructive">{err.message}</div>}
             </div>)}
@@ -162,18 +169,18 @@ function BriefsTab() {
   return (
     <div className="grid items-start gap-4 lg:grid-cols-[340px_minmax(0,1fr)]">
       <Card size="sm">
-        <CardHeader><div className="flex items-center justify-between gap-2"><CardTitle>Briefs ({list.length})</CardTitle>
+        <CardHeader><div className="flex items-center justify-between gap-2"><CardTitle>Action plans ({list.length})</CardTitle>
           <NativeSelect aria-label="Status" value={status} onChange={(e) => setStatus(e.target.value)}><option value="">All</option>{['proposed', 'approved', 'modified', 'rejected', 'executed'].map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}</NativeSelect></div></CardHeader>
         <CardContent className="max-h-[70vh] space-y-1 overflow-y-auto">
-          {!q.data ? <Skeleton className="h-40" /> : list.length === 0 ? <p className="text-sm text-muted-foreground">No briefs {status ? 'with this status' : 'yet — run the pipeline'}.</p> : list.map((b) => (
+          {!q.data ? <Skeleton className="h-40" /> : list.length === 0 ? <p className="text-sm text-muted-foreground">No action plans {status ? 'with this status' : 'yet — they appear after the analysis runs'}.</p> : list.map((b) => (
             <button key={b.id} type="button" onClick={() => setSel(b.id)} aria-current={sel === b.id}
-              className={`flex w-full flex-col gap-1 rounded-md border-l-4 px-2 py-1.5 text-left hover:bg-muted ${sel === b.id ? 'bg-muted' : ''}`} style={{ borderLeftColor: LEVEL_COLOR[b.level] }}>
-              <span className="flex items-center justify-between gap-2 text-sm font-medium"><span className="min-w-0 truncate">{b.district}</span><span className="shrink-0 text-xs text-muted-foreground">P{b.priority}</span></span>
-              <span className="flex items-center justify-between gap-2 text-xs text-muted-foreground"><span>{b.category_label} · {b.level}</span><StatusChip s={b.status} /></span>
+              className={`flex w-full flex-col gap-1 rounded-md border-l-4 px-2 py-1.5 text-left hover:bg-muted ${sel === b.id ? 'bg-muted' : ''}`} style={{ borderLeftColor: STATUS_COLOR[b.level] }}>
+              <span className="flex items-center justify-between gap-2 text-sm font-medium"><span className="min-w-0 truncate">{b.district}</span><span className="shrink-0 text-xs text-muted-foreground">Priority {b.priority}</span></span>
+              <span className="flex items-center justify-between gap-2 text-xs text-muted-foreground"><span>{b.category_label} · {levelLabel(b.level)}</span><StatusChip s={b.status} /></span>
             </button>))}
         </CardContent>
       </Card>
-      {sel ? <BriefDetail id={sel} /> : <Card size="sm"><CardContent className="py-6 text-sm text-muted-foreground">Select a brief.</CardContent></Card>}
+      {sel ? <BriefDetail id={sel} /> : <EmptyState title="Select an action plan">Choose one from the list to read it and decide.</EmptyState>}
     </div>
   )
 }
@@ -202,6 +209,7 @@ function AlertDialog({ id, onClose }: { id: number | null; onClose: () => void }
             <div className="flex flex-wrap items-center gap-2"><RiskBadge level={a.level} /><StatusChip s={a.status} escalated={a.escalated} />{a.assigned_to && <span className="text-xs text-muted-foreground">Assigned to {a.assigned_to}</span>}
               {a.escalate_at && a.status === 'open' && !a.escalated && <span className="text-xs text-muted-foreground">Escalates {fmtDateTime(a.escalate_at)} if unacknowledged</span>}
               {a.brief_id && <Link to="/briefs" className="text-xs underline">Action brief</Link>}</div>
+            <CommunityNote c={a.community} />
             <CrosscheckTrace c={a.crosscheck} />
             {a.status === 'under_review' && <p className="rounded-md border border-dashed p-2 text-xs">Held for review: the verifier agents did not agree strongly enough to issue this as an alert. It will be re-checked on the next run. You can dismiss it with a reason.</p>}
             {!closed && mine && (
@@ -232,16 +240,16 @@ function AlertsTab() {
     <Card>
       <CardHeader><div className="flex flex-wrap items-center justify-between gap-2"><CardTitle>Alerts</CardTitle>
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={closed} onChange={(e) => setClosed(e.target.checked)} />Include resolved / dismissed</label></div>
-        <CardDescription>Issued only after the cross-check agents agree. Unacknowledged alerts escalate after 24 h (6 h for Critical).</CardDescription></CardHeader>
+        <CardDescription>Issued only after the system’s double-checks agree. Alerts nobody has acknowledged are escalated after 24 hours (6 hours for Critical Alerts).</CardDescription></CardHeader>
       <CardContent className="overflow-x-auto">
-        {!q.data ? <Skeleton className="h-48" /> : q.data.length === 0 ? <p className="py-4 text-sm text-muted-foreground">No alerts.</p> : (
+        {!q.data ? <Skeleton className="h-48" /> : q.data.length === 0 ? <EmptyState title="No alerts">There are no alerts to show.</EmptyState> : (
           <Table>
-            <TableHeader><TableRow><TableHead>Level</TableHead><TableHead>District</TableHead><TableHead>Category</TableHead><TableHead>Status</TableHead><TableHead>Assigned</TableHead><TableHead>Cross-check</TableHead><TableHead>Opened</TableHead></TableRow></TableHeader>
+            <TableHeader><TableRow><TableHead>Alert level</TableHead><TableHead>District</TableHead><TableHead>Disease group</TableHead><TableHead>Status</TableHead><TableHead>Assigned</TableHead><TableHead>Double-check</TableHead><TableHead>Opened</TableHead></TableRow></TableHeader>
             <TableBody>{q.data.map((a) => (
               <TableRow key={a.id} className="cursor-pointer" tabIndex={0} onClick={() => setOpen(a.id)} onKeyDown={(e) => { if (e.key === 'Enter') setOpen(a.id) }}>
                 <TableCell><RiskBadge level={a.level} /></TableCell><TableCell className="font-medium">{a.district}</TableCell><TableCell>{a.category_label}</TableCell>
                 <TableCell><StatusChip s={a.status} escalated={a.escalated} /></TableCell><TableCell className="text-xs">{a.assigned_to ?? '—'}</TableCell>
-                <TableCell className="text-xs">{a.crosscheck.agrees}/3 agree</TableCell><TableCell className="whitespace-nowrap text-xs">{fmtDateTime(a.opened_at)}</TableCell></TableRow>))}</TableBody>
+                <TableCell className="text-xs">{a.crosscheck.agrees} of 3 agree</TableCell><TableCell className="whitespace-nowrap text-xs">{fmtDateTime(a.opened_at)}</TableCell></TableRow>))}</TableBody>
           </Table>)}
       </CardContent>
       <AlertDialog id={open} onClose={() => setOpen(null)} />
@@ -254,9 +262,9 @@ export default function BriefsPage() {
   return (
     <div>
       <ScenarioBanner />
-      <PageHeader title="Action brief" sub="AI-drafted preventive plans and alerts. Officers decide: approve, modify or reject; nothing is executed without approval." />
+      <PageHeader title="Action plans & alerts" sub="Preventive plans drafted by the system for each district. An officer decides: approve, change or reject. Nothing is marked as carried out without approval." />
       <div role="tablist" className="mb-4 inline-flex rounded-lg border p-0.5">
-        {([['briefs', 'Action briefs'], ['alerts', 'Alerts & escalation']] as const).map(([k, l]) => (
+        {([['briefs', 'Action plans'], ['alerts', 'Alerts']] as const).map(([k, l]) => (
           <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={`rounded-md px-3 py-1.5 text-sm font-medium ${tab === k ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-muted'}`}>{l}</button>))}
       </div>
       {tab === 'briefs' ? <BriefsTab /> : <AlertsTab />}

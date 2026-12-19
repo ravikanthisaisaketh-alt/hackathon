@@ -98,7 +98,7 @@ def detect(clean: CleanData, cfg: DetectionSettings) -> tuple[list[dict], list[d
                     ep, _, _ = exp_cache.get((did, dis, i - 1), (None, 1, None))
                     if not np.isnan(xp) and ep is not None and ep >= cfg.min_cases and xp < cfg.backlog_low_frac * ep and 0.6 * 2 * e <= (x + xp) <= 2.0 * 2 * e:
                         anomalies[key] = {"kind": "backlog_artifact", "z": z, "observed": float(x), "expected": e, "confidence": 0.85,
-                                          "explanation": f"{name}: {dn} jumped to {int(x)} (z={z:.1f}) but the previous week was only {int(xp)} vs ~{ep:.0f} expected; the 2-week total ({int(x + xp)}) is about normal — likely a reporting backlog catch-up, not a real surge."}
+                                          "explanation": f"{name}: {dn} jumped to {int(x)} but the previous week was only {int(xp)} vs ~{ep:.0f} expected; the 2-week total ({int(x + xp)}) is about normal — likely a reporting backlog catch-up, not a real surge."}
                         pk = (did, dis, i - 1)
                         anomalies[pk] = {"kind": "under_reported", "z": None, "observed": float(xp), "expected": ep, "confidence": 0.8,
                                          "explanation": f"{name}: {dn} for the week of {clean.weeks[i - 1].date()} looks under-reported ({int(xp)} vs ~{ep:.0f}); the shortfall appears in the following week."}
@@ -122,10 +122,10 @@ def detect(clean: CleanData, cfg: DetectionSettings) -> tuple[list[dict], list[d
                     sustained = prev_z is not None and prev_z >= cfg.z_watch
                     anomalies[key] = {"kind": "real_spike" if sustained else "unconfirmed_spike", "z": z, "observed": float(x), "expected": e,
                                       "confidence": 0.85 if sustained else 0.55,
-                                      "explanation": f"{name}: {dn} {int(x)} cases vs ~{e:.0f} expected ({ratio:.1f}x, z={z:.1f})" + (", elevated for 2+ consecutive weeks." if sustained else ", first week above threshold — awaiting confirmation.")}
+                                      "explanation": f"{name}: {dn} {int(x)} cases vs ~{e:.0f} expected ({ratio:.1f}x)" + (", elevated for 2+ consecutive weeks." if sustained else ", first week above threshold — awaiting confirmation.")}
                 elif z >= cfg.z_watch and x >= cfg.min_cases / 2:
                     anomalies[key] = {"kind": "elevated", "z": z, "observed": float(x), "expected": e, "confidence": 0.5,
-                                      "explanation": f"{name}: {dn} moderately above expectation ({int(x)} vs ~{e:.0f}, z={z:.1f})."}
+                                      "explanation": f"{name}: {dn} moderately above expectation ({int(x)} vs ~{e:.0f})."}
 
     # neighbour corroboration: promote an unconfirmed spike if an adjacent district is also elevated for the same disease/week
     for (did, dis, i), a in list(anomalies.items()):

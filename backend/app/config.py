@@ -33,6 +33,12 @@ class Settings(BaseSettings):
     max_upload_bytes: int = 5 * 1024 * 1024
     max_upload_rows: int = 50_000
 
+    # Community reporting (public form). Photos are stored re-encoded without metadata and are only served to signed-in staff.
+    community_upload_dir: str = str(BACKEND_DIR / "data" / "uploads" / "community")
+    community_photo_max_bytes: int = 3 * 1024 * 1024
+    community_rate_limit: int = 8                 # reports per IP per window
+    community_rate_window_s: int = 600
+
     # Freshness thresholds. (fresh_within, stale_after); between the two = "aging".
     weather_fresh_hours: int = 12
     weather_stale_hours: int = 36

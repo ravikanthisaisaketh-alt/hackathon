@@ -16,6 +16,9 @@ from ..agents.common import CATEGORY_LABEL
 from ..db import get_db
 from ..deps import current_user, require_roles
 from ..models import ActionBrief, ActionEvent, Alert, District, User, utcnow
+from ..services import community
+from ..services.data_asof import data_as_of
+from ..services import risk_view as rv
 
 router = APIRouter(prefix="/api", tags=["briefs"], dependencies=[Depends(current_user)])
 DECIDERS = ("dmho", "admin")
@@ -78,7 +81,7 @@ def get_brief(brief_id: int, db: Session = Depends(get_db)):
     b = db.get(ActionBrief, brief_id)
     if not b:
         raise HTTPException(404, "Brief not found")
-    return _brief_out(b, _names(db), _users(db), _events(db, brief_id=b.id))
+    return {**_brief_out(b, _names(db), _users(db), _events(db, brief_id=b.id)), "community": community.for_context(db, b.district_id, b.category), "data_as_of": data_as_of(db)}
 
 
 @router.post("/briefs/{brief_id}/decision")
@@ -148,7 +151,8 @@ def list_alerts(status: str | None = None, include_closed: bool = False, user: U
     rows = list(db.scalars(q))
     if user.role == "field_worker":   # field workers see alerts for their district or assigned to them
         rows = [a for a in rows if a.assigned_to == user.id or a.district_id == user.district_id]
-    return [_alert_out(a, names, users) for a in rows]
+    table = rv.risk_table(db)
+    return [{**_alert_out(a, names, users), "community": community.for_context(db, a.district_id, a.category, table)} for a in rows]
 
 
 @router.get("/alerts/{alert_id}")
@@ -156,7 +160,7 @@ def get_alert(alert_id: int, db: Session = Depends(get_db)):
     a = db.get(Alert, alert_id)
     if not a:
         raise HTTPException(404, "Alert not found")
-    return _alert_out(a, _names(db), _users(db), _events(db, alert_id=a.id))
+    return {**_alert_out(a, _names(db), _users(db), _events(db, alert_id=a.id)), "community": community.for_context(db, a.district_id, a.category)}
 
 
 class AlertAction(BaseModel):
@@ -206,7 +210,7 @@ def alert_action(alert_id: int, body: AlertAction, user: User = Depends(current_
         a.status, a.resolved_at, ev = "dismissed", utcnow(), "dismissed"
     db.add(ActionEvent(alert_id=a.id, event=ev, user_id=user.id, note=body.note or None))
     db.commit()
-    return _alert_out(a, _names(db), _users(db), _events(db, alert_id=a.id))
+    return {**_alert_out(a, _names(db), _users(db), _events(db, alert_id=a.id)), "community": community.for_context(db, a.district_id, a.category)}
 
 
 @router.get("/users/assignable", dependencies=[Depends(require_roles(*DECIDERS))])

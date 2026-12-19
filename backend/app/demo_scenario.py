@@ -133,7 +133,7 @@ def apply_monsoon_dengue(db: Session, seed: int = 7) -> dict:
                 sup.stock_units = int(sup.avg_daily_use * rng.uniform(1.2, 3.5))
     db.merge(AppConfig(key="scenario", value={
         "key": "monsoon_dengue", "name": "Monsoon dengue surge — DEMO SCENARIO",
-        "description": "Simulated storyline: dengue rising across NTR, Guntur, Krishna and Eluru; heavy-rain decoys (Anantapur, Visakhapatnam) with no case growth; a reporting-backlog artifact (Kakinada); a one-week unconfirmed jump held by the cross-check agents (Tirupati); a missing report (Kurnool).",
+        "description": "Simulated storyline: dengue rising across NTR, Guntur, Krishna and Eluru; heavy-rain decoys (Anantapur, Visakhapatnam) with no case growth; a reporting-backlog artifact (Kakinada); a one-week unconfirmed jump held for a second check (Tirupati); a missing report (Kurnool).",
         "surge": list(SURGE), "decoys": DECOYS, "artifact": ARTIFACT, "gap": GAP, "blip": BLIP}))
     db.flush()
     return {"last_week": L.isoformat(), "weeks": [w.isoformat() for w in weeks]}
@@ -167,6 +167,13 @@ def build_demo(src: Path | None = None, out: Path | None = None) -> Path:
         reporting.get_backtest(db, refresh=True)
         reporting.generate_weekly(db, rid)
         reporting.generate_daily(db, rid)
+        db.commit()
+    with Sess() as db:                                  # simulated community reports + field surveys (clearly labelled), after the pipeline so alerts exist
+        import numpy as np
+        from .services import community, field
+        rng = np.random.default_rng(11)
+        community.simulate(db, rng)
+        field.simulate(db, rng)
         db.commit()
     eng.dispose()
     return out

@@ -280,8 +280,13 @@ def district_evidence(db: Session, c: dict, names: list[str]) -> dict:
         link = f"/districts/{did}"
         lines.append(f"**{n}**:")
         for cat, r in cats.items():
-            lines.append(f"- {CATEGORY_LABEL[cat]}: {r['level']} (score {r['score']}), next 7 days {r['level_7d']} ({r['score_7d']}). " + " ".join(f["label"] for f in r["factors"][:2]))
-            data.append({"label": f"{n} · {CATEGORY_LABEL[cat]}", "value": r["score"], "level": r["level"], "note": f"7-day {r['score_7d']}"})
+            if r["data_status"] == "insufficient":
+                lines.append(f"- {CATEGORY_LABEL[cat]}: insufficient data to judge risk ({r['data_note']}). This is not the same as low risk.")
+                data.append({"label": f"{n} · {CATEGORY_LABEL[cat]}", "value": r["score"], "level": r["level"], "status": "insufficient", "note": r["data_note"] or ""})
+                continue
+            lines.append(f"- {CATEGORY_LABEL[cat]}: {r['level']} (score {r['score']}), next 7 days {r['level_7d']} ({r['score_7d']}). " + " ".join(f["label"] for f in r["factors"][:2])
+                         + (f" Limited data: {r['data_note']}." if r["data_status"] == "limited" else ""))
+            data.append({"label": f"{n} · {CATEGORY_LABEL[cat]}", "value": r["score"], "level": r["level"], "status": r["data_status"], "note": f"7-day {r['score_7d']}"})
             confs.append(r["data_confidence"])
         involved.append(did)
     return {"id": "district", "title": "Risk score by category", "kind": "bar", "unit": "risk score (0–100)", "data": data, "source": _src(c), "link": link, "text": "\n".join(lines),

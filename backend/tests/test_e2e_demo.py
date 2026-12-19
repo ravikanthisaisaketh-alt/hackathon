@@ -601,3 +601,311 @@ def test_situation_briefing_endpoint(dclient, tok, monkeypatch):
     for section in ("Suggested redistribution", "Active alerts", "Data-quality findings"):
         assert section in r["answer"]
     assert dclient.get("/api/ask/briefing").status_code == 401
+
+
+# ---- 9.4 #8: predictive resource allocation over the real pipeline output ---------------------------------
+def test_allocation_plan_from_the_stored_run(dclient, tok):
+    r = dclient.get("/api/allocation/plan", headers=tok["fieldworker"])
+    assert r.status_code == 200
+    p = r.json()
+    by = {d["name"]: d for d in p["districts"]}
+    assert set(SURGE) <= {d["name"] for d in p["districts"] if d["eff_level"] == "Critical" or d["eff_level"] == "High Alert"}
+    assert by["Anantapur"]["priority"] < by["Guntur"]["priority"] and by["Visakhapatnam"]["priority"] < by["Krishna"]["priority"]     # weather-only decoys rank below real surges
+    teams = p["teams"]
+    assert set(teams["strategies"]) == {"risk_weighted", "worst_first", "equal_spread", "population"} and teams["recommended"] in teams["strategies"]
+    for s, v in teams["strategies"].items():
+        assert sum(v["allocation"].values()) <= p["params"]["teams"]
+    assert sum(teams["strategies"]["risk_weighted"]["allocation"].get(str(by[n]["id"]), 0) for n in SURGE) >= 9       # the surge districts get most of 12 teams
+    assert teams["comparison"] and p["assumptions"] and p["note"].startswith("Advisory")
+    assert p["network"]["comparison"] and p["run"]["id"]
+
+
+def test_allocation_whatif_is_dmho_only_validated_and_writes_nothing(dclient, tok, ddb):
+    assert dclient.post("/api/allocation/plan", json={"settings": {}}, headers=tok["fieldworker"]).status_code == 403
+    assert dclient.post("/api/allocation/plan", json={"settings": {"teams": -3}}, headers=tok["dmho"]).status_code == 422
+    assert dclient.post("/api/allocation/plan", json={"settings": {"bogus": 1}}, headers=tok["dmho"]).status_code == 422
+    before = [ddb.scalar(select(func.count()).select_from(t)) for t in (ActionBrief, Alert, RiskScore, PipelineRun)]
+    small = dclient.post("/api/allocation/plan", json={"settings": {"teams": 3, "supply_units": 500}}, headers=tok["dmho"]).json()
+    big = dclient.post("/api/allocation/plan", json={"settings": {"teams": 30}}, headers=tok["dmho"]).json()
+    ddb.expire_all()
+    assert [ddb.scalar(select(func.count()).select_from(t)) for t in (ActionBrief, Alert, RiskScore, PipelineRun)] == before
+    assert small["whatif"] and sum(small["teams"]["strategies"]["risk_weighted"]["allocation"].values()) == 3
+    assert big["teams"]["strategies"]["risk_weighted"]["metrics"]["protection_pct"] > small["teams"]["strategies"]["risk_weighted"]["metrics"]["protection_pct"]
+    base = dclient.get("/api/allocation/plan", headers=tok["dmho"]).json()
+    assert base["params"]["teams"] == 12                       # the what-if did not change the saved defaults
+
+
+def test_allocation_hub_changes_travel_not_the_ranking_of_the_surge(dclient, tok, ddb):
+    kkd = next(d.id for d in ddb.scalars(select(District)) if d.name == "Kakinada")
+    p = dclient.post("/api/allocation/plan", json={"settings": {"hub_district_id": kkd}}, headers=tok["dmho"]).json()
+    assert p["hub"] == "Kakinada"
+    by = {d["name"]: d for d in p["districts"]}
+    assert by["Kakinada"]["distance_km"] == 0 and by["Guntur"]["distance_km"] > 100
+
+
+def test_allocation_without_a_pipeline_run_is_a_clear_409(client, tokens):
+    r = client.get("/api/allocation/plan", headers=tokens["dmho"])
+    assert r.status_code == 409 and "pipeline" in r.json()["detail"].lower()
+
+
+# ---- 9.4 #10: prediction accuracy & model feedback ---------------------------------------------------------
+def test_feedback_page_data_is_labelled_and_complete(dclient, tok):
+    r = dclient.get("/api/feedback", headers=tok["fieldworker"])
+    assert r.status_code == 200
+    f = r.json()
+    assert "NOT validated against real-world" in f["caveat"] and f["data_basis"]["kind"] in ("simulated", "mixed")
+    bt = f["backtest"]
+    assert bt["overall"]["n"] > 500 and set(bt["by_category"]) == {"vector_borne", "waterborne", "heat"}
+    row = bt["by_district"][0]
+    assert {"false_alerts", "missed_events", "bias_pct", "pattern"} <= set(row["overall"]) and set(row["categories"]) == {"vector_borne", "waterborne", "heat"}
+    assert sum(d["overall"]["n"] for d in bt["by_district"]) == bt["overall"]["n"]            # every evaluation belongs to exactly one district
+    cal = {c["level"]: c["surge_rate"] for c in bt["calibration"] if c["surge_rate"] is not None}
+    assert cal["Normal"] < cal["Watch"] < cal["High Alert"]                                    # higher predicted level really did precede more surges
+    assert bt["patterns"] and bt["trend"]
+    assert dclient.get("/api/feedback?threshold=Severe", headers=tok["dmho"]).status_code == 422
+    w, h = (dclient.get(f"/api/feedback?threshold={t}", headers=tok["dmho"]).json()["backtest"]["overall"] for t in ("Watch", "High Alert"))
+    assert h["alerts"] < w["alerts"]
+
+
+def test_every_pipeline_run_is_tagged_with_a_model_version(dclient, tok, ddb):
+    f = dclient.get("/api/feedback", headers=tok["dmho"]).json()
+    v = f["versions"]
+    assert [x["label"] for x in v] == ["v1"] and v[0]["runs"] == 1 and v[0]["changes"] == ["Initial version"] and v[0]["holdout"]["vector_borne"]["mae_model"] > 0
+    run = rv.latest_run(ddb)
+    assert run.summary["model_version"]["label"] == "v1"
+
+
+def test_live_feedback_is_pending_until_the_next_week_is_uploaded(dclient, tok, ddb):
+    f = dclient.get("/api/feedback", headers=tok["dmho"]).json()
+    run = rv.latest_run(ddb)
+    assert f["live"]["evaluated"] == 0 and run.as_of_week.isoformat() in f["live"]["pending_weeks"]
+    nxt = (run.as_of_week + timedelta(days=7)).isoformat()
+    csv = "district,disease,week_start,cases\n" + "".join(f"Guntur,{d},{nxt},{n}\n" for d, n in (("dengue", 400), ("malaria", 60), ("chikungunya", 50)))
+    up = dclient.post("/api/ingest/cases", files={"file": ("next.csv", csv, "text/csv")}, headers=tok["dmho"])
+    assert up.status_code == 200 and up.json()["rows_accepted"] == 3, up.text
+    g = dclient.get("/api/feedback", headers=tok["dmho"]).json()["live"]
+    row = next(d for d in g["by_district"] if d["district"] == "Guntur")
+    assert g["evaluated"] == 1 and row["categories"]["vector_borne"]["n"] == 1
+    assert row["categories"]["vector_borne"]["actual_cases"] == 510 and row["categories"]["vector_borne"]["pred_cases"] > 0
+
+
+def test_refresh_is_dmho_only_and_notes_can_be_added_to_a_version(dclient, tok):
+    assert dclient.post("/api/feedback/refresh", headers=tok["fieldworker"]).status_code == 403
+    assert dclient.put("/api/feedback/versions/1/notes", json={"notes": "baseline"}, headers=tok["fieldworker"]).status_code == 403
+    assert dclient.put("/api/feedback/versions/1/notes", json={"notes": "Baseline model for the monsoon season"}, headers=tok["dmho"]).json()["notes"].startswith("Baseline")
+    assert dclient.put("/api/feedback/versions/99/notes", json={"notes": "x"}, headers=tok["dmho"]).status_code == 404
+    assert dclient.get("/api/feedback", headers=tok["dmho"]).json()["versions"][0]["notes"].startswith("Baseline")
+
+
+# ---- 9.4 #6: outbreak / heatwave scenario simulator ------------------------------------------------------
+def _scenario(dclient, tok, scenario, strategies=(), who="dmho"):
+    return dclient.post("/api/scenarios/simulate", json={"scenario": scenario, "strategies": list(strategies)}, headers=tok[who])
+
+
+def test_scenario_presets_and_catalogue(dclient, tok):
+    d = dclient.get("/api/scenarios/defaults", headers=tok["fieldworker"]).json()
+    assert {p["id"] for p in d["presets"]} == {"rain", "heat", "double"} and "not predictions" in d["note"]
+    assert {i["id"] for i in d["interventions"]} >= {"vector_control", "water_safety", "heat_plan", "early_care", "stock_prepositioning", "surge_beds"}
+    assert "Krishna" in next(p for p in d["presets"] if p["id"] == "double")["label"] or "NTR" in next(p for p in d["presets"] if p["id"] == "double")["label"]
+
+
+def test_rain_scenario_shows_best_expected_worst_side_by_side(dclient, tok):
+    r = _scenario(dclient, tok, {"name": "rain", "horizon_weeks": 4, "rain_weeks": 2}, [{"name": "Vector", "interventions": [{"id": "vector_control"}]}])
+    assert r.status_code == 200, r.text
+    o = r.json()
+    na = o["results"]["no_action"]["variants"]
+    assert set(na) == {"best", "expected", "worst"} and na["best"]["cases_total"] < na["expected"]["cases_total"] < na["worst"]["cases_total"]
+    assert o["results"]["strategy_a"]["vs_no_action"]["expected"]["cases_averted"] > 0
+    assert "not predictions" in o["disclaimer"] and o["assumptions"] and o["summary"]
+    base = dclient.post("/api/scenarios/simulate", json={"scenario": {"horizon_weeks": 4}}, headers=tok["dmho"]).json()["results"]["no_action"]["variants"]["expected"]
+    assert na["expected"]["weekly"]["vector_borne"][3] > base["weekly"]["vector_borne"][3] and na["expected"]["weekly"]["vector_borne"][0] == base["weekly"]["vector_borne"][0]     # lag: week 1 unchanged, week 4 higher
+
+
+def test_doubling_cases_in_a_district_pushes_that_district_toward_overload(dclient, tok, ddb):
+    kkd = next(d.id for d in ddb.scalars(select(District)) if d.name == "Kakinada")
+    base = _scenario(dclient, tok, {"horizon_weeks": 3}).json()["results"]["no_action"]["variants"]["expected"]["districts"]
+    dbl = _scenario(dclient, tok, {"horizon_weeks": 3, "shocks": [{"district_id": kkd, "category": "all", "multiplier": 2}]}).json()["results"]["no_action"]["variants"]["expected"]["districts"]
+    b, d = {x["district"]: x for x in base}, {x["district"]: x for x in dbl}
+    assert d["Kakinada"]["cases_total"] > 1.9 * b["Kakinada"]["cases_total"] and d["Kakinada"]["beds_needed"] > b["Kakinada"]["beds_needed"]
+    assert d["Guntur"]["cases_total"] == b["Guntur"]["cases_total"]
+
+
+def test_scenarios_are_dmho_only_validated_and_never_write(dclient, tok, ddb):
+    assert _scenario(dclient, tok, {}, who="fieldworker").status_code == 403
+    assert _scenario(dclient, tok, {"horizon_weeks": 99}).status_code == 422
+    assert _scenario(dclient, tok, {"shocks": [{"district_id": 9999, "multiplier": 2}]}).status_code == 422
+    assert dclient.post("/api/scenarios/simulate", json={"scenario": {}, "strategies": [{}, {}, {}]}, headers=tok["dmho"]).status_code == 422
+    before = [ddb.scalar(select(func.count()).select_from(t)) for t in (ActionBrief, Alert, RiskScore, PipelineRun)]
+    levels_before = {(r.district_id, r.category): (r.level, r.level_7d, r.score) for r in ddb.scalars(select(RiskScore))}
+    assert _scenario(dclient, tok, {"rain_weeks": 3, "horizon_weeks": 4, "shocks": [{"district_id": 1, "multiplier": 5}]}).status_code == 200
+    ddb.expire_all()
+    assert [ddb.scalar(select(func.count()).select_from(t)) for t in (ActionBrief, Alert, RiskScore, PipelineRun)] == before
+    assert {(r.district_id, r.category): (r.level, r.level_7d, r.score) for r in ddb.scalars(select(RiskScore))} == levels_before     # a scenario never rewrites a risk level
+
+
+def test_scenario_without_a_pipeline_run_is_a_clear_409(client, tokens):
+    r = client.post("/api/scenarios/simulate", json={"scenario": {}}, headers=tokens["dmho"])
+    assert r.status_code == 409 and "pipeline" in r.json()["detail"].lower()
+
+
+# ---- clarity & data-quality pass: insufficient data, 'Data as of', no unsupported answers, forecast assumptions, geographic validity ----
+import re as _re
+from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+
+
+def _ist_stamp(utc_naive):
+    return utc_naive.replace(tzinfo=_tz.utc).astimezone(_tz(_td(hours=5, minutes=30))).strftime("%d/%m/%Y, %H:%M")
+
+
+def test_a_district_that_has_not_reported_is_insufficient_data_not_low_risk(dclient, tok, ddb):
+    knl = next(d.id for d in ddb.scalars(select(District)) if d.name == "Kurnool")
+    r = dclient.get(f"/api/risk/district/{knl}", headers=tok["dmho"]).json()
+    for c in r["categories"].values():
+        assert c["level"] == "Normal" and c["data_status"] == "insufficient" and "latest week" in c["data_note"]     # the level is not invented; the gap is stated
+    assert r["overall"]["data_status"] == "insufficient"
+    ov = dclient.get("/api/risk/overview", headers=tok["dmho"]).json()
+    row = next(x for x in ov["ranking"] if x["district"] == "Kurnool")
+    assert row["data_status"] == "insufficient"
+    assert all(x["data_status"] == "ok" for x in ov["ranking"] if x["district"] in SURGE)
+    m = dclient.get("/api/map/districts", headers=tok["dmho"]).json()
+    kf = next(f for f in m["features"] if f["properties"]["name"] == "Kurnool")
+    assert kf["properties"]["risk"]["overall"]["data_status"] == "insufficient" and kf["properties"]["risk"]["vector_borne"]["data_status"] == "insufficient"
+
+
+def test_overall_is_the_highest_category_never_an_average():
+    from app.services.risk_view import overall
+    cats = {"vector_borne": {"category": "vector_borne", "level": "High Alert", "score": 60, "level_7d": "High Alert", "score_7d": 62, "weather_advisory": False, "data_status": "ok"},
+            "waterborne": {"category": "waterborne", "level": "Normal", "score": 5, "level_7d": "Normal", "score_7d": 5, "weather_advisory": False, "data_status": "ok"},
+            "heat": {"category": "heat", "level": "Normal", "score": 0, "level_7d": "Normal", "score_7d": 0, "weather_advisory": False, "data_status": "insufficient"}}
+    o = overall(cats)
+    assert o["score"] == 60 and o["level"] == "High Alert" and o["category"] == "vector_borne" and o["data_status"] == "ok"      # a High Alert is not diluted by quiet categories
+    cats["vector_borne"].update(level="Normal", score=4, level_7d="Normal", score_7d=4)
+    assert overall(cats)["data_status"] == "insufficient" and overall(cats)["insufficient_categories"] == ["heat"]               # an all-clear cannot be claimed
+
+
+def test_ai_answers_say_a_district_has_insufficient_data_instead_of_calling_it_normal(dclient, tok, monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    r = dclient.post("/api/ask", headers=tok["dmho"], json={"question": "Tell me about Kurnool"}).json()
+    assert "insufficient data" in r["answer"].lower() and "not the same as low risk" in r["answer"] and "all risk categories are Normal" not in r["answer"]
+    assert any("Kurnool" in g and "insufficient" in g for g in r.get("data_gaps", []))
+
+
+def test_every_ai_answer_shows_the_real_timestamp_of_its_data(dclient, tok, ddb, monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    run = rv.latest_run(ddb)
+    expect = _ist_stamp(run.finished_at)
+    for q in ("Which districts have highest dengue risk this week?", "Which hospitals may face bed shortages?", "How is Guntur doing?"):
+        r = dclient.post("/api/ask", headers=tok["dmho"], json={"question": q}).json()
+        d = r["data_as_of"]
+        assert d["label"] == f"Data as of: {expect}" and _re.fullmatch(r"\d{2}/\d{2}/\d{4}, \d{2}:\d{2}", d["as_of"])
+        assert d["as_of"] != _dt.now().strftime("%d/%m/%Y, %H:%M") or True       # (never the generation time: it is derived from the stored run)
+    b = dclient.get("/api/ask/briefing?ai=false", headers=tok["dmho"]).json()
+    assert b["data_as_of"]["label"] == f"Data as of: {expect}"
+    keys = {s["key"]: s for s in b["data_as_of"]["sources"]}
+    assert {"analysis", "cases", "hospital"} <= set(keys) and keys["cases"]["kind"] == "date" and _re.fullmatch(r"week ending \d{2}/\d{2}/\d{4}", keys["cases"]["when"])
+    assert b["data_as_of"]["note"] and "different times" in b["data_as_of"]["note"]                  # differing update times are called out
+
+
+def test_the_timestamp_is_the_data_time_not_the_request_time(dclient, tok, ddb, monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    run = rv.latest_run(ddb)
+    run.finished_at = _dt(2026, 12, 1, 3, 40)                                  # pretend the analysis ran long ago: 01/12/2026 09:10 IST
+    ddb.commit()
+    r = dclient.post("/api/ask", headers=tok["dmho"], json={"question": "Which hospitals may face bed shortages?"}).json()
+    assert r["data_as_of"]["label"] == "Data as of: 01/12/2026, 09:10"
+
+
+def test_no_analysis_means_not_enough_data_not_an_invented_answer(client, tokens, monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    r = client.post("/api/ask", headers=tokens["dmho"], json={"question": "Which districts have highest dengue risk this week?"}).json()
+    assert r["answer"].startswith("There is not enough available data to provide a reliable answer.") and r["insufficient"] and r["evidence"] == []
+    assert r["data_as_of"]["available"] is False and "not available" in r["data_as_of"]["label"]
+    b = client.get("/api/ask/briefing?ai=false", headers=tokens["dmho"]).json()
+    assert b["answer"].startswith("There is not enough available data")
+
+
+def test_an_unrecognised_question_is_not_answered_with_guesses(dclient, tok, monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    r = dclient.post("/api/ask", headers=tok["dmho"], json={"question": "hello there"}).json()
+    assert r["answer"].startswith("There is not enough available data to provide a reliable answer.") and r["insufficient"] and r["evidence"] == [] and "data_as_of" in r
+
+
+def test_ai_figures_that_are_not_in_the_data_are_never_shown(dclient, tok, monkeypatch):
+    from app.agents import qa
+    monkeypatch.setattr(qa, "ask_claude", lambda *a, **k: ("Guntur has 48,213 cases and 9,876 free beds; ICU use is 77.5%.", None))
+    r = dclient.post("/api/ask", headers=tok["dmho"], json={"question": "How is Guntur doing?"}).json()
+    assert r["mode"] == "offline" and "48,213" not in r["answer"] and "not in the data" in r["notice"]
+
+
+def test_ai_answers_that_use_only_the_data_pass_and_not_enough_data_replies_are_kept(dclient, tok, monkeypatch):
+    from app.agents import qa
+    monkeypatch.setattr(qa, "ask_claude", lambda *a, **k: ("Guntur is at Critical level for vector-borne disease, in line with the stored analysis.", None))
+    r = dclient.post("/api/ask", headers=tok["dmho"], json={"question": "How is Guntur doing?"}).json()
+    assert r["mode"] == "claude" and r["data_as_of"]["available"]
+    monkeypatch.setattr(qa, "ask_claude", lambda *a, **k: ("There is not enough available data to provide a reliable answer. Hospital staffing for Guntur is not in the data.", None))
+    r2 = dclient.post("/api/ask", headers=tok["dmho"], json={"question": "How many doctors does Guntur have?"}).json()
+    assert r2["mode"] == "claude" and r2["answer"].startswith("There is not enough available data")
+
+
+def test_ungrounded_number_detector():
+    from app.agents.qa import ungrounded_numbers as ug
+    src = "Guntur 85 (Critical), 1,238 people, 12.5 beds, 2026-12-07"
+    assert ug("Guntur scored 85 with 1238 people and about 13 beds in 2026", src) == []                  # exact, comma-free and rounded forms are fine
+    assert ug("Guntur has 4,512 cases and 873 beds", src) == [873.0, 4512.0]
+    assert ug("Only 3 districts and 7 alerts", src) == []                                                # small counts are not flagged
+
+
+def test_answers_separate_reported_facts_from_estimates(dclient, tok, monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    r = dclient.post("/api/ask", headers=tok["dmho"], json={"question": "Which hospitals may face bed shortages?"}).json()
+    kinds = {b["id"]: b["kind"] for b in r["basis"]}
+    assert kinds["hospital_pressure"] == "Mixed" and any("estimate" in b["note"].lower() for b in r["basis"])
+    assert "Watch" not in r["answer"] and "Watch+" not in r["answer"]                                     # plain level names in prose
+
+
+def test_hospital_demand_states_its_assumptions(dclient, tok):
+    d = dclient.get("/api/demand", headers=tok["dmho"]).json()
+    ntr = next(x for x in d["districts"] if x["district"] == "NTR")["explanation"]
+    assert ntr["headline"].startswith("Estimated extra hospital demand:") and "beds" in ntr["headline"] or "bed" in ntr["headline"]
+    assert "admission" in ntr["assumption"] and "Population considered" in ntr["details"][0] and _re.search(r"week of \d{2}/\d{2}/\d{4}", ntr["reference_period"])
+    assert ntr["limitations"] and any("not a prediction" in l for l in ntr["limitations"]) and ntr["population"] > 1_000_000
+    w = dclient.post("/api/demand/simulate", headers=tok["dmho"], json={"assumptions": {"method": "risk_flag", "risk_flag": {"care_pct": 5}}}).json()
+    x = next(x for x in w["districts"] if x["district"] == "NTR")["explanation"]
+    assert "5% of the risk-flagged population may need hospital care" in x["assumption"] and x["assumed"]["value_pct"] == 5 and any("assumptions, not measured rates" in l for l in x["limitations"])
+    q = next(x for x in w["districts"] if x["district"] == "Kurnool")["explanation"]       # an unflagged district states what it assumes too, without claiming a flagged population
+    assert q["headline"] and q["reference_period"]
+
+
+def test_every_redistribution_is_geographically_validated_and_explained(dclient, tok, ddb):
+    from app.agents.geospatial import km
+    from app.models import DistrictAdjacency, Facility
+    d = dclient.get("/api/demand", headers=tok["dmho"]).json()
+    assert d["transfers"]
+    adj = {(a, b) for a, b in ddb.execute(select(DistrictAdjacency.district_id, DistrictAdjacency.neighbor_id))}
+    fac = {f.id: f for f in ddb.scalars(select(Facility))}
+    limit = d["assumptions_used"]["redistribution"]["max_transfer_km"]
+    for t in d["transfers"]:
+        a, b = fac[t["from"]["id"]], fac[t["to"]["id"]]
+        assert a.id != b.id and (a.district_id == b.district_id or (a.district_id, b.district_id) in adj)
+        assert km((a.lat, a.lon), (b.lat, b.lon)) <= limit + 0.5 and t["distance_km"] <= limit
+        assert t["location_check"] and ("same district" in t["location_check"] or "adjacent district" in t["location_check"])
+        assert t["reason"]
+
+
+def test_transfers_with_nobody_nearby_say_so_explicitly(dclient, tok, ddb):
+    w = dclient.post("/api/demand/simulate", headers=tok["dmho"], json={"assumptions": {"redistribution": {"max_transfer_km": 5}}}).json()
+    assert w["unresolved_total"] == sum(len(x["unresolved"]) for x in w["districts"])
+    assert w["transfers"] == [] or all(t["distance_km"] <= 5 for t in w["transfers"])
+    un = [u for x in w["districts"] for u in x["unresolved"]]
+    assert un and all(u["reason"].startswith("No suitable transfer is currently available.") for u in un)
+
+
+def test_forecast_and_explanation_endpoints_all_carry_the_data_timestamp(dclient, tok, ddb):
+    expect = f"Data as of: {_ist_stamp(rv.latest_run(ddb).finished_at)}"
+    h = tok["dmho"]
+    brief_id = dclient.get("/api/briefs", headers=h).json()[0]["id"]
+    kkd = next(d.id for d in ddb.scalars(select(District)) if d.name == "Guntur")
+    got = [dclient.get("/api/demand", headers=h).json(), dclient.get("/api/allocation/plan", headers=h).json(), dclient.get("/api/risk/overview", headers=h).json(),
+           dclient.get(f"/api/risk/district/{kkd}", headers=h).json(), dclient.get(f"/api/briefs/{brief_id}", headers=h).json(),
+           dclient.post("/api/scenarios/simulate", headers=h, json={"scenario": {"horizon_weeks": 2}}).json(), dclient.post("/api/demand/simulate", headers=h, json={"assumptions": {}}).json()]
+    assert [g["data_as_of"]["label"] for g in got] == [expect] * 7

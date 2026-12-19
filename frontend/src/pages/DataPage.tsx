@@ -61,7 +61,7 @@ function UploadCard() {
 
   return (
     <Card>
-      <CardHeader><CardTitle>Upload CSV</CardTitle><CardDescription>Validate first (nothing is saved), then load. Only aggregate counts are accepted — no patient-level data.</CardDescription></CardHeader>
+      <CardHeader><CardTitle>Add data from a spreadsheet (CSV)</CardTitle><CardDescription>Check the file first (nothing is saved), then load it. Only totals are accepted — never information about individual patients.</CardDescription></CardHeader>
       <CardContent className="space-y-3">
         <div className="flex flex-wrap items-end gap-3">
           <label className="space-y-1 text-sm"><span className="block text-xs text-muted-foreground">Data type</span>
@@ -115,7 +115,7 @@ export default function DataPage() {
 
   return (
     <div className="space-y-4">
-      <PageHeader title="Data & uploads" sub="Where every number comes from, how fresh it is, and how to add more" />
+      <PageHeader title="Data & uploads" sub="Where every number comes from, how recent it is, and how to add more." />
       {fr.error && <ErrorNote error={fr.error} />}
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {!fr.data ? Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-36" />) : fr.data.map((f) => (
@@ -138,7 +138,7 @@ export default function DataPage() {
       <UploadCard />
 
       <Card>
-        <CardHeader><CardTitle>Recent loads</CardTitle><CardDescription>Audit trail of every upload and automatic fetch</CardDescription></CardHeader>
+        <CardHeader><CardTitle>Recent updates</CardTitle><CardDescription>A record of every upload and automatic refresh</CardDescription></CardHeader>
         <CardContent className="overflow-x-auto">
           {!runs.data ? <Skeleton className="h-40" /> : (
             <Table>

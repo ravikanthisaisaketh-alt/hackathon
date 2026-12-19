@@ -72,7 +72,7 @@ h = call("GET", "/ask/history", headers=H).json()
 step("AI answers with a data timestamp", a1["data_as_of"]["label"].startswith("Data as of:") and a2["data_as_of"]["label"].startswith("Data as of:"), f"mode={a1['mode']}")
 step("AI conversation is remembered", [m["role"] for m in h] == ["user", "assistant", "user", "assistant"], f"{len(h)} messages")
 step("another user has their own empty conversation", call("GET", "/ask/history", headers=F).json() == [])
-nd = call("POST", "/ask", headers=H, json={"question": "hello there"}).json()
+nd = call("POST", "/ask", headers=H, json={"question": "blorp zxq wibble"}).json()
 step("unsupported question gets the 'not enough data' reply", nd["answer"].startswith("There is not enough available data to provide a reliable answer."))
 
 # community + field

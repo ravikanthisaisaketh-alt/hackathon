@@ -1,5 +1,6 @@
 import { Activity, Bot, Building2, ClipboardCheck, ClipboardList, Cpu, Database, FileText, FlaskConical, LogOut, Map as MapIcon, Megaphone, Menu, SlidersHorizontal, Target, Truck, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import ChatWidget from '@/components/ChatWidget'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import GlobalSearch from '@/components/GlobalSearch'
 import { Button } from '@/components/ui/button'
@@ -100,6 +101,7 @@ export default function Layout() {
           </main>
         </div>
       </div>
+    <ChatWidget />
     </TooltipProvider>
   )
 }

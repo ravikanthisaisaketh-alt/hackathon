@@ -157,7 +157,7 @@ export interface Confidence { level: 'High' | 'Medium' | 'Low'; score: number; r
 export interface AskResult {
   answer: string; mode: 'claude' | 'offline'; model?: string; notice?: string; sources?: string[]; as_of?: string | null
   interpreted?: string; confidence?: Confidence; references?: { label: string; link: string; evidence: string }[]; evidence?: Evidence[]; followups?: string[]
-  data_as_of?: DataAsOf; insufficient?: boolean; data_gaps?: string[]; basis?: { id: string; title: string; kind: string; note: string }[]
+  data_as_of?: DataAsOf; insufficient?: boolean; chat?: boolean; data_gaps?: string[]; basis?: { id: string; title: string; kind: string; note: string }[]
 }
 export interface ReportRow { id: number; kind: 'daily' | 'weekly'; title: string; period: string; created_at: string; headline: string }
 export interface Accuracy {

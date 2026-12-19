@@ -20,12 +20,13 @@ class Turn(BaseModel):
     content: str = Field(max_length=4000)
 
 
-MAX_KEPT = 200          # messages kept per user; older ones are dropped
-CONTEXT_TURNS = 10      # most recent messages given to the AI as conversation context
+MAX_KEPT = 500          # messages kept per user; older ones are dropped
+CONTEXT_TURNS = 40      # most recent messages given to the AI as conversation context
 
 
 class AskIn(BaseModel):
     question: str = Field(min_length=2, max_length=1000)
+    page: str | None = Field(default=None, max_length=60, pattern=r"^[a-z0-9/]*$")   # which page the chat widget is on (context only)
 
 
 def _throttle(user: User, msg: str):
@@ -40,7 +41,7 @@ def _throttle(user: User, msg: str):
 def _context(db: Session, user: User) -> list[dict]:
     """The user's own recent conversation, read from the database (never from the browser)."""
     rows = db.scalars(select(ChatMessage).where(ChatMessage.user_id == user.id).order_by(ChatMessage.id.desc()).limit(CONTEXT_TURNS)).all()
-    return [{"role": r.role, "content": r.content} for r in reversed(rows)]
+    return [{"role": r.role, "content": r.content[:1500]} for r in reversed(rows)]
 
 
 def _remember(db: Session, user: User, question: str | None, result: dict):
@@ -57,7 +58,7 @@ def _remember(db: Session, user: User, question: str | None, result: dict):
 @router.post("/ask")
 def ask(body: AskIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
     _throttle(user, "Too many questions — please wait a moment.")
-    result = qa.answer(db, body.question, _context(db, user))
+    result = qa.answer(db, body.question, _context(db, user), body.page)
     _remember(db, user, body.question, result)
     return result
 

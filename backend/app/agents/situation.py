@@ -94,6 +94,9 @@ def parse(question: str) -> Intent:
     for topic, rx in TOPICS:
         if re.search(rx, q):
             it.topics.append(topic)
+    # "How is Guntur doing?" asks for a status, not for the scoring method
+    if "method" in it.topics and it.districts and not re.search(r"\b(how do you|how does|explain the score|methodolog\w*|weighting|calculated)\b", q):
+        it.topics.remove("method")
     # a heat word is a disease/category cue, not a weather question, unless weather words are also present
     if it.disease == "heat_illness" and "weather" in it.topics and not re.search(r"\b(weather|temperature|forecast)\b", q):
         it.topics.remove("weather")

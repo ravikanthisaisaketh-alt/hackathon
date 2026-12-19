@@ -321,7 +321,7 @@ def test_ask_ai_offline_answers_from_precomputed_data(dclient, tok, monkeypatch)
     k = dclient.post("/api/ask", headers=tok["dmho"], json={"question": "Which spikes might just be reporting problems?"}).json()
     assert "backlog" in k["answer"].lower() or "Kakinada" in k["answer"]
     assert dclient.post("/api/ask", headers=tok["dmho"], json={"question": "x"}).status_code == 422
-    assert dclient.post("/api/ask", headers={}, json={"question": "hello there"}).status_code == 401
+    assert dclient.post("/api/ask", headers={}, json={"question": "blorp zxq wibble"}).status_code == 401
 
 
 def test_ask_ai_uses_claude_when_key_present_and_falls_back_on_error(dclient, tok, monkeypatch):
@@ -484,7 +484,7 @@ def test_question_understanding(q, topics, disease, category, horizon, districts
 
 
 def test_unrecognised_question_is_flagged_not_guessed():
-    it = situation.parse("hello there")
+    it = situation.parse("blorp zxq wibble")
     assert it.understood is False and "could not map" in it.describe()
     assert situation.parse("Which districts have highest dengue risk this week?").describe().startswith("Interpreted as:")
 
@@ -547,7 +547,7 @@ def test_confidence_drops_for_stale_data_missing_reports_and_unclear_questions(d
     kn, nt = ask("Tell me about Kurnool"), ask("Tell me about NTR")
     assert kn["score"] < nt["score"] and any("missing for Kurnool" in r["text"] for r in kn["reasons"])
     # (c) an uninterpretable question is never High
-    assert ask("hello there")["level"] == "Low"
+    assert ask("blorp zxq wibble")["level"] == "Low"
     assert healthy["level"] in ("High", "Medium") and 0 <= healthy["score"] <= 1
     assert ask("Which districts have highest dengue risk this week?") == healthy              # deterministic
 
@@ -826,7 +826,7 @@ def test_no_analysis_means_not_enough_data_not_an_invented_answer(client, tokens
 
 def test_an_unrecognised_question_is_not_answered_with_guesses(dclient, tok, monkeypatch):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    r = dclient.post("/api/ask", headers=tok["dmho"], json={"question": "hello there"}).json()
+    r = dclient.post("/api/ask", headers=tok["dmho"], json={"question": "blorp zxq wibble"}).json()
     assert r["answer"].startswith("There is not enough available data to provide a reliable answer.") and r["insufficient"] and r["evidence"] == [] and "data_as_of" in r
 
 
@@ -975,6 +975,65 @@ def test_only_the_most_recent_messages_are_kept(dclient, tok, ddb, monkeypatch):
         dclient.post("/api/ask", headers=tok["dmho"], json={"question": f"Which hospitals may face bed shortages? ({i})"})
     h = dclient.get("/api/ask/history", headers=tok["dmho"]).json()
     assert len(h) == 6 and h[-2]["content"].endswith("(4)")
+
+
+# ---- chat widget: small talk, any district, page context, big memory --------------------------------------------------
+@pytest.mark.parametrize("hello", ["hello", "Hi!", "hey there", "good morning", "thanks", "thank you", "bye", "who are you?", "what can you do", "how are you"])
+def test_chat_small_talk_gets_a_friendly_answer_without_the_ai(dclient, tok, monkeypatch, hello):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    r = dclient.post("/api/ask", headers=tok["dmho"], json={"question": hello, "page": ""}).json()
+    assert r["chat"] is True and "not enough" not in r["answer"].lower() and len(r["answer"]) > 20 and r["followups"]
+    assert "Moderate Alert" not in r["answer"]            # the product name "Health Watch" must not be rewritten as a risk level
+
+
+def test_small_talk_is_not_confused_with_real_questions(dclient, tok, monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    for q in ("Good, now what is the dengue risk in Guntur?", "help me understand risk in Kurnool", "thanks, which hospitals may face bed shortages?"):
+        r = dclient.post("/api/ask", headers=tok["dmho"], json={"question": q}).json()
+        assert not r.get("chat"), q
+
+
+def test_any_district_can_be_asked_including_a_normal_one(dclient, tok, monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    names = [d["name"] for d in dclient.get("/api/districts", headers=tok["dmho"]).json()]
+    assert len(names) == 28
+    for n in names[:28:4]:
+        r = dclient.post("/api/ask", headers=tok["dmho"], json={"question": f"How is {n} doing?"}).json()
+        assert n in r["answer"], n
+
+
+def test_the_ai_is_told_every_district_the_page_and_a_long_conversation(dclient, tok, ddb, monkeypatch):
+    from app.agents import qa
+    seen = {}
+
+    def fake(question, history, snap, hint=""):
+        seen.update(history=history, snap=snap, hint=hint)
+        return "Here you go.", None
+    monkeypatch.setattr(qa, "ask_claude", fake)
+    monkeypatch.setattr(qa, "provider", lambda: ("gemini", "x"))
+    gid = {d.name: d.id for d in ddb.scalars(select(District))}["Guntur"]
+    for i in range(14):
+        dclient.post("/api/ask", headers=tok["dmho"], json={"question": f"Which hospitals may face bed shortages? ({i})"})
+    dclient.post("/api/ask", headers=tok["dmho"], json={"question": "And what about this district?", "page": f"districts/{gid}"})
+    assert len(seen["history"]) > 20, "memory should reach well beyond the old 10 messages"
+    assert len(seen["snap"]["all_districts"]) == 28
+    assert "Guntur" in seen["hint"]
+
+
+def test_off_topic_questions_use_the_ai_when_connected_and_decline_when_not(dclient, tok, monkeypatch):
+    from app.agents import qa
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    r = dclient.post("/api/ask", headers=tok["dmho"], json={"question": "What is the capital of France?"}).json()
+    assert r["insufficient"] is True                     # offline: honest "not enough data", no guessing
+    monkeypatch.setattr(qa, "provider", lambda: ("gemini", "x"))
+    monkeypatch.setattr(qa, "ask_claude", lambda *a, **k: ("General information (not from this platform's data): Paris.", None))
+    r = dclient.post("/api/ask", headers=tok["dmho"], json={"question": "What is the capital of France?"}).json()
+    assert r["chat"] is True and r["mode"] == "claude" and "General information" in r["answer"]
+
+
+def test_the_page_hint_is_validated(dclient, tok):
+    r = dclient.post("/api/ask", headers=tok["dmho"], json={"question": "hello", "page": "<script>alert(1)</script>"})
+    assert r.status_code == 422
 
 
 # =====================================================================================================================

@@ -57,7 +57,7 @@ export default function Login() {
         <div className="w-full max-w-md space-y-6">
           <div className="flex items-center gap-3 lg:hidden">
             <div className="grid size-11 place-items-center rounded-2xl bg-primary text-primary-foreground"><Activity className="size-5" aria-hidden /></div>
-            <div><div className="text-lg leading-tight font-semibold">AP Health Watch</div><div className="text-sm text-muted-foreground">Early warning for disease & heat</div></div>
+            <div><div className="text-lg leading-tight font-semibold">SwasthyaAlert AP</div><div className="text-sm text-muted-foreground">Early warning for disease & heat</div></div>
           </div>
           <div><h2 className="text-2xl font-semibold tracking-tight">Welcome back</h2><p className="mt-1 text-sm text-muted-foreground">Sign in with your department account.</p></div>
           <form onSubmit={submit} className="space-y-4 rounded-2xl border bg-card p-6 shadow-sm">

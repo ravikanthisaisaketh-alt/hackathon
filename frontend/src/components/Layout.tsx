@@ -44,7 +44,7 @@ export default function Layout() {
       <div className="flex items-center gap-3 px-5 py-5">
         <div className="grid size-10 place-items-center rounded-2xl bg-primary text-primary-foreground shadow-sm"><Activity className="size-5" aria-hidden /></div>
         <div className="leading-tight">
-          <div className="text-[0.95rem] font-semibold">AP Health Watch</div>
+          <div className="text-[0.95rem] font-semibold">SwasthyaAlert AP</div>
           <div className="text-xs text-muted-foreground">Early warning for disease & heat</div>
         </div>
       </div>

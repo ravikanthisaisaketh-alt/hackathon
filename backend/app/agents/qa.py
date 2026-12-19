@@ -45,6 +45,7 @@ CHAT STYLE
 - You are a friendly assistant that people talk to. Greet back, thank, and answer small talk naturally and briefly; then offer what you can help with.
 - Any of the 28 districts can be asked about. "all_districts" in the snapshot lists every district's current and 7-day level; use it for districts not in "districts_with_elevated_risk".
 - "VIEWING" (if present) says which page or district the person has open. Use it to resolve "this district", "here", "it"; otherwise ignore it.
+- Charts, tables and the supporting data are drawn automatically under your answer whenever the question concerns risk, hospitals, medicines, alerts, weather or actions. Never say that you cannot show charts; if asked for a graph, say the chart is shown below your answer.
 - Use the conversation so far to resolve follow-ups such as "and Guntur?" or "what about next week?".
 - BASIC GENERAL HEALTH QUESTIONS (what is dengue, how to prevent heat stroke, what is ORS) may be answered briefly from general knowledge. Start such an answer with "General information (not from this platform's data):" and give no figures about Andhra Pradesh that are not in the snapshot.
 - For anything else outside this platform (politics, coding, unrelated topics), politely say you can only help with health risk, hospitals and this platform, and suggest what to ask."""
@@ -385,6 +386,9 @@ _SMALL_REPLY = {
 _SMALL_FOLLOW = ["Give me today's situation briefing", "Which districts have the highest dengue risk this week?", "Which hospitals may face bed shortages?", "What actions are waiting for my approval?"]
 
 
+_CHART = re.compile(r"\b(graphs?|charts?|plots?|visuali[sz]\w*|diagrams?|graphical|with visuals?)\b", re.I)
+
+
 def smalltalk(question: str) -> str | None:
     q = re.sub(r"[^a-z' ]+", " ", question.lower()).strip()
     n = len(q.split())
@@ -418,6 +422,10 @@ def answer(db: Session, question: str, history: list[dict], page: str | None = N
     if "ranking_top10" not in snap:
         return not_enough(db, "No analysis has been run yet, so there are no results to read from.")
     it = situation.parse(question)
+    if _CHART.search(question) and not it.understood:       # "with graphs", "show a chart": redraw the previous question with its charts
+        prev = next((h["content"] for h in reversed(history) if h["role"] == "user" and not _CHART.search(h["content"]) and len(h["content"]) > 3), None)
+        if prev:
+            return answer(db, prev, [h for h in history if h["content"] != prev][-40:], page)
     ev = situation.build_evidence(db, it)
     conf = situation.confidence(db, it, ev)
     base = {"interpreted": it.describe(), "confidence": conf, "references": situation.references(ev), "evidence": [situation.public(e) for e in ev], "as_of": snap.get("as_of"), "followups": _followups(it, ev)}

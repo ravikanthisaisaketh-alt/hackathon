@@ -1031,6 +1031,17 @@ def test_off_topic_questions_use_the_ai_when_connected_and_decline_when_not(dcli
     assert r["chat"] is True and r["mode"] == "claude" and "General information" in r["answer"]
 
 
+def test_asking_for_graphs_redraws_the_previous_answer_with_its_charts(dclient, tok, monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    dclient.post("/api/ask", headers=tok["dmho"], json={"question": "Tell me about West Godavari"})
+    r = dclient.post("/api/ask", headers=tok["dmho"], json={"question": "with graphs"}).json()
+    assert r["evidence"] and "West Godavari" in r["answer"] and not r.get("insufficient")
+    # with no earlier question there is nothing to chart: honest, not an invented chart
+    dclient.delete("/api/ask/history", headers=tok["fieldworker"])
+    r2 = dclient.post("/api/ask", headers=tok["fieldworker"], json={"question": "with graphs"}).json()
+    assert r2["evidence"] == []
+
+
 def test_the_page_hint_is_validated(dclient, tok):
     r = dclient.post("/api/ask", headers=tok["dmho"], json={"question": "hello", "page": "<script>alert(1)</script>"})
     assert r.status_code == 422
